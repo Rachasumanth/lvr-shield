@@ -45,3 +45,7 @@ code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; 
 .err { border:1px solid var(--bad); background:rgba(248,113,113,.08); padding:8px 12px; border-radius:8px; margin:10px 0; }
 .pill { font-size:11px; padding:1px 7px; border-radius:6px; background:var(--panel2); border:1px solid var(--line); color:var(--muted); }
 .small { font-size:12px; }
+
+.powered{font-size:13px;font-weight:600;color:inherit;text-decoration:none;border:1px solid currentColor;border-radius:6px;padding:2px 8px}
+.powered-foot{font-size:13px}
+.powered-foot a{font-weight:600}
