@@ -1,0 +1,545 @@
+{
+  "generatedAt": "2026-12-10T13:36:11.668Z",
+  "pools": [
+    {
+      "address": "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE",
+      "name": "SOL / USDC",
+      "category": "spl",
+      "rwaId": null,
+      "base": {
+        "mint": "So11111111111111111111111111111111111111112",
+        "symbol": "SOL",
+        "decimals": 9,
+        "cgCoinId": "wrapped-solana"
+      },
+      "quote": {
+        "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "symbol": "USDC",
+        "decimals": 6,
+        "cgCoinId": "usd-coin"
+      },
+      "flipped": false,
+      "tickSpacing": 4,
+      "feeRate": 400,
+      "stats": {
+        "tvlUsd": 14480755.6128,
+        "vol24Usd": 83898182.4518995,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 1.432,
+        "divergence24h": {
+          "n": 288,
+          "meanAbsBps": 17.878602398490465,
+          "p95AbsBps": 53.889783374044214,
+          "meanBps": 1.709658332550514
+        }
+      }
+    },
+    {
+      "address": "HktfL7iwGKT5QHjywQkcDnZXScoh811k7akrMZJkCcEF",
+      "name": "WETH / SOL",
+      "category": "spl",
+      "rwaId": null,
+      "base": {
+        "mint": "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs",
+        "symbol": "WETH",
+        "decimals": 8,
+        "cgCoinId": "ethereum-wormhole"
+      },
+      "quote": {
+        "mint": "So11111111111111111111111111111111111111112",
+        "symbol": "SOL",
+        "decimals": 9,
+        "cgCoinId": "wrapped-solana"
+      },
+      "flipped": true,
+      "tickSpacing": 8,
+      "feeRate": 500,
+      "stats": {
+        "tvlUsd": 3620963.8875,
+        "vol24Usd": 11896924.9879757,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 0.767,
+        "divergence24h": {
+          "n": 285,
+          "meanAbsBps": 12.662295840499315,
+          "p95AbsBps": 37.469331980683485,
+          "meanBps": -2.8721028452840702
+        }
+      }
+    },
+    {
+      "address": "B5EwJVDuAauzUEEdwvbuXzbFFgEYnUqqS37TUM1c4PQA",
+      "name": "WBTC / SOL",
+      "category": "spl",
+      "rwaId": null,
+      "base": {
+        "mint": "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh",
+        "symbol": "WBTC",
+        "decimals": 8,
+        "cgCoinId": "wrapped-btc-wormhole"
+      },
+      "quote": {
+        "mint": "So11111111111111111111111111111111111111112",
+        "symbol": "SOL",
+        "decimals": 9,
+        "cgCoinId": "wrapped-solana"
+      },
+      "flipped": true,
+      "tickSpacing": 8,
+      "feeRate": 500,
+      "stats": {
+        "tvlUsd": 1302985.9744,
+        "vol24Usd": 9479222.28805291,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 1.175,
+        "divergence24h": {
+          "n": 288,
+          "meanAbsBps": 16.537097836794256,
+          "p95AbsBps": 49.86024351420845,
+          "meanBps": 2.560668788989185
+        }
+      }
+    },
+    {
+      "address": "C1MgLojNLWBKADvu9BHdtgzz1oZX4dZ5zGdGcgvvW8Wz",
+      "name": "JUP / SOL",
+      "category": "spl",
+      "rwaId": null,
+      "base": {
+        "mint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+        "symbol": "JUP",
+        "decimals": 6,
+        "cgCoinId": "jupiter-exchange-solana"
+      },
+      "quote": {
+        "mint": "So11111111111111111111111111111111111111112",
+        "symbol": "SOL",
+        "decimals": 9,
+        "cgCoinId": "wrapped-solana"
+      },
+      "flipped": false,
+      "tickSpacing": 8,
+      "feeRate": 500,
+      "stats": {
+        "tvlUsd": 423637.8274,
+        "vol24Usd": 1508023.68067779,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 0.826,
+        "divergence24h": {
+          "n": 288,
+          "meanAbsBps": 17.401662493483702,
+          "p95AbsBps": 47.93194399236348,
+          "meanBps": -0.44977600382301475
+        }
+      }
+    },
+    {
+      "address": "5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9",
+      "name": "Bonk / SOL",
+      "category": "spl",
+      "rwaId": null,
+      "base": {
+        "mint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+        "symbol": "Bonk",
+        "decimals": 5,
+        "cgCoinId": "bonk"
+      },
+      "quote": {
+        "mint": "So11111111111111111111111111111111111111112",
+        "symbol": "SOL",
+        "decimals": 9,
+        "cgCoinId": "wrapped-solana"
+      },
+      "flipped": true,
+      "tickSpacing": 8,
+      "feeRate": 500,
+      "stats": {
+        "tvlUsd": 185782.6431,
+        "vol24Usd": 181234.127581482,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 0.702,
+        "divergence24h": {
+          "n": 288,
+          "meanAbsBps": 17.532353050829844,
+          "p95AbsBps": 44.461586187542515,
+          "meanBps": -4.9271372763868175
+        }
+      }
+    },
+    {
+      "address": "D6NdKrKNQPmRZCCnG1GqXtF7MMoHB7qR6GU5TkG59Qz1",
+      "name": "$WIF / SOL",
+      "category": "spl",
+      "rwaId": null,
+      "base": {
+        "mint": "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
+        "symbol": "$WIF",
+        "decimals": 6,
+        "cgCoinId": "dogwifcoin"
+      },
+      "quote": {
+        "mint": "So11111111111111111111111111111111111111112",
+        "symbol": "SOL",
+        "decimals": 9,
+        "cgCoinId": "wrapped-solana"
+      },
+      "flipped": true,
+      "tickSpacing": 4,
+      "feeRate": 400,
+      "stats": {
+        "tvlUsd": 86040.6067,
+        "vol24Usd": 115700.22857269,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 0.924,
+        "divergence24h": {
+          "n": 288,
+          "meanAbsBps": 23.571758917021967,
+          "p95AbsBps": 57.42968950316776,
+          "meanBps": -4.812971077950186
+        }
+      }
+    },
+    {
+      "address": "8erNF5u3CHrqZJXtkfY8CjSxFYF1yqHmN8uDbAhk6tWM",
+      "name": "PYTH / SOL",
+      "category": "spl",
+      "rwaId": null,
+      "base": {
+        "mint": "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3",
+        "symbol": "PYTH",
+        "decimals": 6,
+        "cgCoinId": "pyth-network"
+      },
+      "quote": {
+        "mint": "So11111111111111111111111111111111111111112",
+        "symbol": "SOL",
+        "decimals": 9,
+        "cgCoinId": "wrapped-solana"
+      },
+      "flipped": true,
+      "tickSpacing": 8,
+      "feeRate": 500,
+      "stats": {
+        "tvlUsd": 58942.328,
+        "vol24Usd": 262872.478529075,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 0.819,
+        "divergence24h": {
+          "n": 288,
+          "meanAbsBps": 17.88809719970995,
+          "p95AbsBps": 53.2034022931302,
+          "meanBps": -0.4914308749338095
+        }
+      }
+    },
+    {
+      "address": "6a3m2EgFFKfsFuQtP4LJJXPcAe3TQYXNyHUjjZpUxYgd",
+      "name": "JLP / SOL",
+      "category": "spl",
+      "rwaId": null,
+      "base": {
+        "mint": "27G8MtK7VtTcCHkpASjSDdkWWYfoqT6ggEuKidVJidD4",
+        "symbol": "JLP",
+        "decimals": 6,
+        "cgCoinId": "jupiter-perpetuals-liquidity-provider-token"
+      },
+      "quote": {
+        "mint": "So11111111111111111111111111111111111111112",
+        "symbol": "SOL",
+        "decimals": 9,
+        "cgCoinId": "wrapped-solana"
+      },
+      "flipped": true,
+      "tickSpacing": 4,
+      "feeRate": 400,
+      "stats": {
+        "tvlUsd": 1024141.707,
+        "vol24Usd": 3710484.14895532,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 0.599,
+        "divergence24h": {
+          "n": 286,
+          "meanAbsBps": 7.308059945480924,
+          "p95AbsBps": 17.799553583183474,
+          "meanBps": 0.39229013319073
+        }
+      }
+    },
+    {
+      "address": "6R4r93V5fcMzc13CL2enEepDSYcr4Qx3ptZBDwudTXCo",
+      "name": "NVDAx / USDC",
+      "category": "tokenized-stock",
+      "rwaId": "nvidia",
+      "base": {
+        "mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+        "symbol": "NVDAx",
+        "decimals": 8,
+        "cgCoinId": "nvidia-xstock"
+      },
+      "quote": {
+        "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "symbol": "USDC",
+        "decimals": 6,
+        "cgCoinId": "usd-coin"
+      },
+      "flipped": false,
+      "tickSpacing": 2,
+      "feeRate": 200,
+      "stats": {
+        "tvlUsd": 229441.5496,
+        "vol24Usd": 630420.741025759,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 0.908,
+        "divergence24h": {
+          "n": 288,
+          "meanAbsBps": 33.510871019008,
+          "p95AbsBps": 74.29966983807809,
+          "meanBps": 27.699505083951223
+        }
+      }
+    },
+    {
+      "address": "Fae5dWVntUt6zbWu2voXxioDpMii7SqQwtsxBmoVCsHR",
+      "name": "SPYx / USDC",
+      "category": "tokenized-stock",
+      "rwaId": "spdr-s-p-500-etf-trust",
+      "base": {
+        "mint": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+        "symbol": "SPYx",
+        "decimals": 8,
+        "cgCoinId": "sp500-xstock"
+      },
+      "quote": {
+        "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "symbol": "USDC",
+        "decimals": 6,
+        "cgCoinId": "usd-coin"
+      },
+      "flipped": false,
+      "tickSpacing": 2,
+      "feeRate": 200,
+      "stats": {
+        "tvlUsd": 152146.4905,
+        "vol24Usd": 139445.720599981,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 0.211,
+        "divergence24h": {
+          "n": 286,
+          "meanAbsBps": 69.60452633959848,
+          "p95AbsBps": 88.94037128515355,
+          "meanBps": 69.60452633959841
+        }
+      }
+    },
+    {
+      "address": "9p7abUFv31ycgu9kckvnoqMMvBy67dqTDM2m6HP9xokN",
+      "name": "TSLAx / USDC",
+      "category": "tokenized-stock",
+      "rwaId": "tesla",
+      "base": {
+        "mint": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+        "symbol": "TSLAx",
+        "decimals": 8,
+        "cgCoinId": "tesla-xstock"
+      },
+      "quote": {
+        "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "symbol": "USDC",
+        "decimals": 6,
+        "cgCoinId": "usd-coin"
+      },
+      "flipped": false,
+      "tickSpacing": 2,
+      "feeRate": 200,
+      "stats": {
+        "tvlUsd": 66452.1541,
+        "vol24Usd": 218953.623081064,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 0.944,
+        "divergence24h": {
+          "n": 288,
+          "meanAbsBps": 13.121959623106727,
+          "p95AbsBps": 35.80620445143997,
+          "meanBps": -1.7595552490776816
+        }
+      }
+    },
+    {
+      "address": "GxgCVoHKS4yWz2DqYML2vgXDLVHCwGSy76MMjbKejnZk",
+      "name": "GOOGLx / USDC",
+      "category": "tokenized-stock",
+      "rwaId": "alphabet-class-a",
+      "base": {
+        "mint": "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN",
+        "symbol": "GOOGLx",
+        "decimals": 8,
+        "cgCoinId": "alphabet-xstock"
+      },
+      "quote": {
+        "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "symbol": "USDC",
+        "decimals": 6,
+        "cgCoinId": "usd-coin"
+      },
+      "flipped": false,
+      "tickSpacing": 8,
+      "feeRate": 500,
+      "stats": {
+        "tvlUsd": 182390.2694,
+        "vol24Usd": 1580900.27415542,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 0.445,
+        "divergence24h": {
+          "n": 287,
+          "meanAbsBps": 29.34933029344281,
+          "p95AbsBps": 50.4825167864883,
+          "meanBps": 29.012040823858083
+        }
+      }
+    },
+    {
+      "address": "ASAxmEaTT1HFe3mVC3zbKDE4tuB28W7732XQrEMBM5W2",
+      "name": "SPCXx / USDC",
+      "category": "tokenized-stock",
+      "rwaId": "spacex",
+      "base": {
+        "mint": "Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8",
+        "symbol": "SPCXx",
+        "decimals": 8,
+        "cgCoinId": "spacex-xstocks"
+      },
+      "quote": {
+        "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "symbol": "USDC",
+        "decimals": 6,
+        "cgCoinId": "usd-coin"
+      },
+      "flipped": false,
+      "tickSpacing": 8,
+      "feeRate": 500,
+      "stats": {
+        "tvlUsd": 137768.0183,
+        "vol24Usd": 1375406.12754006,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 0.795,
+        "divergence24h": {
+          "n": 287,
+          "meanAbsBps": 16.050466703009697,
+          "p95AbsBps": 39.47922197034176,
+          "meanBps": 2.342968766181917
+        }
+      }
+    },
+    {
+      "address": "5tGLudhm9pHtqbtfymvdarbD59AyMyYimXXwbFfzETV9",
+      "name": "GLDx / USDC",
+      "category": "tokenized-stock",
+      "rwaId": "spdr-gold-shares",
+      "base": {
+        "mint": "Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re",
+        "symbol": "GLDx",
+        "decimals": 8,
+        "cgCoinId": "gold-xstock"
+      },
+      "quote": {
+        "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "symbol": "USDC",
+        "decimals": 6,
+        "cgCoinId": "usd-coin"
+      },
+      "flipped": false,
+      "tickSpacing": 4,
+      "feeRate": 400,
+      "stats": {
+        "tvlUsd": 116234.9494,
+        "vol24Usd": 1073743.81568751,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 0.356,
+        "divergence24h": {
+          "n": 288,
+          "meanAbsBps": 27.870635812538218,
+          "p95AbsBps": 65.41278869078187,
+          "meanBps": 18.49487377612823
+        }
+      }
+    },
+    {
+      "address": "Djdm88bGU5NLHvMEWCZqsbLGd28vL8KeS2mxejTnPzoW",
+      "name": "AAPLx / USDC",
+      "category": "tokenized-stock",
+      "rwaId": "apple",
+      "base": {
+        "mint": "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
+        "symbol": "AAPLx",
+        "decimals": 8,
+        "cgCoinId": "apple-xstock"
+      },
+      "quote": {
+        "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "symbol": "USDC",
+        "decimals": 6,
+        "cgCoinId": "usd-coin"
+      },
+      "flipped": false,
+      "tickSpacing": 2,
+      "feeRate": 200,
+      "stats": {
+        "tvlUsd": 11930.5432,
+        "vol24Usd": 168872.828855575,
+        "candles5m": 2015,
+        "coverage5m": 1,
+        "candles1m6h": 360,
+        "refPoints24h": 288,
+        "sigma7d": 0.234,
+        "divergence24h": {
+          "n": 286,
+          "meanAbsBps": 31.197600782588907,
+          "p95AbsBps": 44.723818952804834,
+          "meanBps": 31.197600782588907
+        }
+      }
+    }
+  ]
+}
