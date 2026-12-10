@@ -1,14 +1,19 @@
-import { getPool, getPoolOhlcv, type CgPoolResponse } from "./coingecko";
+import { getPool, getPoolOhlcv, type CgPoolResponse, type Candle } from "./coingecko";
 import { fetchWhirlpool, priceFromSqrtX64, priceFromTick, liquidityReal, alignTick, tickFromPrice, type WhirlpoolState } from "./orca";
-import { referenceSeries, referenceSnapshot, type RefSnapshot } from "./reference";
-import { divergenceBps, divergenceSeries, realizedSigma, replayDowntime, sigmaByRegime, simulateDowntime, summarizeDivergence, yieldModel, lvrRatePerYear, type YieldResult } from "./lvr";
+import { referenceSeries, referenceSnapshot } from "./reference";
+import { divergenceBps, divergenceSeries, replayDowntime, seriesSigma, sigmaByRegime, sigmaSet, simulateDowntime, summarizeDivergence, yieldModel, lvrRatePerYear, CANDLE_SEC, ROBUST_ESTIMATOR, type ReplayResult, type RegimeKey, type RegimeSigma, type SigmaSet, type YieldResult } from "./lvr";
+import { regimeYieldTable, type RegimeYieldTable } from "./regimeYield";
 import { usRegime } from "./regime";
+import { cached } from "./cache";
+import { TTL } from "./config";
 import type { PoolCfg } from "./pools";
 
 export const LOOKBACK_DAYS = 7;
 export const SIGMA_CANDLE = "5m";
+export const REPLAY_LOOKBACK_DAYS = 90; // 1h candles for the downtime replay
 export const DEFAULT_RANGE_PCT = 10; // default hypothetical position: +/-10% around P
 export const DEFAULT_HORIZON_DAYS = 7;
+export const MIN_DIVERGENCE_SAMPLES = 24; // 24h of 5m samples would be ~288; below 24 the mean is not reported
 
 export type Orientation = {
   /** Convert an Orca-orientation price (B per A) into CoinGecko orientation (quote per base). */
@@ -43,7 +48,7 @@ export type Snapshot = {
     referencePrice: number | null;
     referenceLabel: string;
     divergenceNowBps: number | null; // pool (onchain) vs CoinGecko global reference
-    divergence24h: ReturnType<typeof summarizeDivergence>;
+    divergence24h: Divergence24h;
     divergenceByRegime?: Record<string, ReturnType<typeof summarizeDivergence>>;
     priceChange24hPct: number;
     activeTick: number;
@@ -52,17 +57,31 @@ export type Snapshot = {
   };
   // ---- [MODEL ESTIMATE] ----
   model: {
-    sigma: number; // annualized realized volatility (5m candles)
+    sigma: number; // annualized ROBUST sigma (subsampled realized variance); NaN/null = insufficient data
     sigmaCandles: number;
-    sigmaByRegime?: Record<string, { sigma: number; returns: number }>;
+    sigmaInfo: SigmaSet;
+    sigmaByRegime?: Record<RegimeKey, RegimeSigma>;
+    regimeYield?: RegimeYieldTable;
     range: { lo: number; hi: number; tickLower: number; tickUpper: number; pct: number };
     yield: YieldResult;
     lvrQuotePerDayActive: number; // sigma^2 * L * sqrt(P) / 4, per day, whole active liquidity
     lvrUsdPerDayActive: number;
-    downtime: { simulatedOutOfRange: number; replayOutOfRange: number; horizonDays: number };
+    breakevenVolumeUsdPerDay: number; // volume at which net yield = 0 at the current sigma (range independent)
+    downtime: {
+      simulatedOutOfRange: number; // Monte Carlo at the current robust sigma
+      horizonDays: number;
+      sigmaUsed: number;
+      replay: ReplayResult | null;
+      // diagnostic: sigma realized over the whole replay window (1h closes) and the Monte Carlo at that sigma. If it differs a lot from sigmaUsed,
+      // volatility today is not typical of the replay window, which explains a gap between "simulated" and "replayed".
+      replaySigma: number | null;
+      simulatedAtReplaySigma: number | null;
+    };
   };
   inspection: Inspection;
 };
+
+export type Divergence24h = ReturnType<typeof summarizeDivergence> & { sufficient: boolean; minSamples: number };
 
 export type Inspection = {
   formula: string;
@@ -77,7 +96,11 @@ export type Inspection = {
   activeTickBounds: { lower: number; upper: number; priceLower: number; priceUpper: number };
   positionTickBounds: { lower: number; upper: number };
   lookback: { days: number; candle: string; from: string | null; to: string | null; candles: number };
-  sigmaAnnualized: number;
+  sigmaAnnualized: number; // = sigma.robust
+  sigma: SigmaSet;
+  lpFeeRate: number; // feeRate x (1 - protocol share)
+  breakevenVolumeQuotePerYear: number;
+  quoteUsd: number;
   feeRate: number;
   protocolFeeRatePct: number;
   volumeQuotePerYear: number;
@@ -112,16 +135,27 @@ export function snapRange(cfg: PoolCfg, wp: WhirlpoolState, r: RangeSpec) {
 
 export type SnapshotOpts = { range?: RangeSpec; horizonDays?: number; full?: boolean };
 
+/** Pool-vs-reference divergence over the last 24h. Reference series are cached per coin id, so pools sharing a coin share the fetch. */
+export function divergence24h(c5: Candle[], ref1d: [number, number][]): Divergence24h {
+  const last24 = c5.filter((c) => c.t * 1000 >= Date.now() - 24 * 3600_000);
+  const s = summarizeDivergence(divergenceSeries(last24, ref1d, 10 * 60_000, CANDLE_SEC));
+  const sufficient = s.n >= MIN_DIVERGENCE_SAMPLES;
+  return sufficient ? { ...s, sufficient, minSamples: MIN_DIVERGENCE_SAMPLES } : { n: s.n, meanAbsBps: NaN, p95AbsBps: NaN, meanBps: NaN, sufficient, minSamples: MIN_DIVERGENCE_SAMPLES };
+}
+
 export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, preloaded?: { pool?: CgPoolResponse }): Promise<Snapshot> {
   const full = opts.full ?? true;
   const horizonDays = opts.horizonDays ?? DEFAULT_HORIZON_DAYS;
   const spec = { baseCoinId: cfg.base.cgCoinId, quoteCoinId: cfg.quote.cgCoinId, rwaId: cfg.rwaId ?? undefined };
 
-  const [pool, wp, c5, ref] = await Promise.all([
+  const [pool, wp, c5, ref, ref7d, ref1d, c1h] = await Promise.all([
     preloaded?.pool ?? getPool(cfg.address),
     fetchWhirlpool(cfg.address),
-    getPoolOhlcv(cfg.address, { timeframe: "minute", aggregate: 5, bars: LOOKBACK_DAYS * 288 }),
+    getPoolOhlcv(cfg.address, { timeframe: "minute", aggregate: 5, lookbackDays: LOOKBACK_DAYS }),
     referenceSnapshot(spec),
+    referenceSeries(spec, LOOKBACK_DAYS).catch(() => null), // hourly granularity at 7d
+    referenceSeries(spec, 1).catch(() => null), // 5-minute granularity at 1d
+    full ? getPoolOhlcv(cfg.address, { timeframe: "hour", aggregate: 1, lookbackDays: REPLAY_LOOKBACK_DAYS }) : Promise.resolve(null),
   ]);
   const a = pool.data.attributes;
   const o = orientationFor(cfg, wp.decimalsA, wp.decimalsB);
@@ -133,45 +167,55 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
   const vol24 = Number(a.volume_usd.h24);
   const tvl = Number(a.reserve_in_usd);
 
-  // volatility from candles (measured prices -> model input)
-  const vol = realizedSigma(c5);
-  const sigma = vol.sigma;
+  // Volatility: noise-robust subsampled realized variance on the 5m candles (the sigma the board and model use),
+  // reported next to the noisy naive 5m sigma and the CoinGecko reference-series sigma over the same window.
+  const lo = c5[0]?.t;
+  const hi = c5[c5.length - 1]?.t;
+  const windowSec = lo !== undefined && hi !== undefined ? { from: lo, to: hi + CANDLE_SEC } : undefined;
+  const sig = sigmaSet(c5, ref7d, windowSec);
+  const sigma = sig.robust;
 
   // range
   const requested = opts.range ?? defaultRange(P);
   const snapped = snapRange(cfg, wp, requested);
   const volumeQuotePerYear = quoteUsd > 0 ? (vol24 / quoteUsd) * 365 : NaN;
-  const y = yieldModel({ P, Pa: snapped.lo, Pb: snapped.hi, Lactive: L, sigma, feeRate, protocolFeeRate: wp.protocolFeeRate, volumeQuotePerYear });
+  const yin = { P, Pa: snapped.lo, Pb: snapped.hi, Lactive: L, sigma, feeRate, protocolFeeRate: wp.protocolFeeRate, volumeQuotePerYear };
+  const y = yieldModel(yin);
   const lvrQuoteYear = lvrRatePerYear(sigma, L, P);
-  const sim = simulateDowntime(P, snapped.lo, snapped.hi, sigma, horizonDays, 600, 11);
   const pct = ((snapped.hi - snapped.lo) / 2 / P) * 100;
-  const replay = replayDowntime(c5, snapped.lo / P, snapped.hi / P, Math.min(horizonDays, 1) * 86400);
+  // Monte Carlo and replay share the same horizon, the same range (as ratios of the entry price) and the same robust sigma.
+  const sim = simulateDowntime(P, snapped.lo, snapped.hi, sigma, horizonDays, 600, 11);
+  const replay = c1h ? replayDowntime(c1h, snapped.lo / P, snapped.hi / P, horizonDays * 86400, { toSec: Math.floor(Date.now() / 1000) }) : null;
 
-  // divergence (measured): pool vs CoinGecko global reference
-  let div24 = summarizeDivergence([]);
+  const replaySig = c1h ? seriesSigma(c1h.map((k) => [(k.t + 3600) * 1000, k.c] as [number, number]), undefined, undefined, 2 * 3600) : null;
+  const replaySigma = replaySig && Number.isFinite(replaySig.sigma) ? replaySig.sigma : null;
+  const simAtReplay = replaySigma !== null ? simulateDowntime(P, snapped.lo, snapped.hi, replaySigma, horizonDays, 600, 11).outOfRangeFraction : null;
+
+  // divergence (measured): pool vs CoinGecko global reference; always computed so the board can show it
+  const div24 = ref1d ? divergence24h(c5, ref1d) : { ...summarizeDivergence([]), sufficient: false, minSamples: MIN_DIVERGENCE_SAMPLES };
   let divByRegime: Record<string, ReturnType<typeof summarizeDivergence>> | undefined;
   let sigReg: Snapshot["model"]["sigmaByRegime"];
-  if (full) {
-    const refSeries1d = await referenceSeries(spec, 1);
-    const last24 = c5.filter((c) => c.t * 1000 >= Date.now() - 24 * 3600_000);
-    div24 = summarizeDivergence(divergenceSeries(last24, refSeries1d, 10 * 60_000));
-    if (cfg.category === "tokenized-stock") {
-      const refSeries7d = await referenceSeries(spec, 7); // hourly granularity at this horizon
-      const ds = divergenceSeries(c5, refSeries7d, 30 * 60_000);
+  let regimeYield: RegimeYieldTable | undefined;
+  if (full && cfg.category === "tokenized-stock") {
+    if (ref7d) {
+      const ds = divergenceSeries(c5, ref7d, 30 * 60_000, CANDLE_SEC);
       const by: Record<string, { t: number; bps: number }[]> = { "us-market-hours": [], "off-hours": [], weekend: [] };
       for (const d of ds) by[usRegime(d.t)].push(d);
       divByRegime = Object.fromEntries(Object.entries(by).map(([k, v]) => [k, summarizeDivergence(v)]));
-      const sr = sigmaByRegime(c5);
-      sigReg = Object.fromEntries(Object.entries(sr).map(([k, v]) => [k, { sigma: v.sigma, returns: v.returns }]));
+    }
+    sigReg = sigmaByRegime(c5);
+    if (windowSec) {
+      const created = Date.parse(a.pool_created_at) / 1000;
+      const winStart = Math.max(Number.isFinite(created) ? created : 0, Math.floor(Date.now() / 1000) - LOOKBACK_DAYS * 86400);
+      regimeYield = regimeYieldTable(c5, { fromSec: winStart, toSec: Math.floor(Date.now() / 1000) }, { P, Pa: snapped.lo, Pb: snapped.hi, L, feeRate, protocolFeeRate: wp.protocolFeeRate, quoteUsd });
     }
   }
   const divNow = ref.price ? divergenceBps(P, ref.price) : null;
 
-  const lo = c5[0]?.t;
-  const hi = c5[c5.length - 1]?.t;
   const activeLower = Math.floor(wp.tickCurrentIndex / wp.tickSpacing) * wp.tickSpacing;
   const pL = priceFromTick(activeLower, wp.decimalsA, wp.decimalsB);
   const pU = priceFromTick(activeLower + wp.tickSpacing, wp.decimalsA, wp.decimalsB);
+  const lpFeeRate = feeRate * (1 - wp.protocolFeeRate / 10_000);
 
   const inspection: Inspection = {
     formula: "LVR rate = σ² · L · √P / 4 (quote units per year) while in range; 0 LVR and 0 fees while out of range",
@@ -187,6 +231,10 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
     positionTickBounds: { lower: snapped.tickLower, upper: snapped.tickUpper },
     lookback: { days: LOOKBACK_DAYS, candle: SIGMA_CANDLE, from: lo ? new Date(lo * 1000).toISOString() : null, to: hi ? new Date(hi * 1000).toISOString() : null, candles: c5.length },
     sigmaAnnualized: sigma,
+    sigma: sig,
+    lpFeeRate,
+    breakevenVolumeQuotePerYear: y.breakevenVolumeQuotePerYear,
+    quoteUsd,
     feeRate,
     protocolFeeRatePct: wp.protocolFeeRate / 100,
     volumeQuotePerYear,
@@ -195,8 +243,10 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
       "Zero-drift GBM; σ held constant over the horizon.",
       "Fee income per unit liquidity = LP fee × 24h volume (quote units) × 365 ÷ active L. Assumes today's volume flows through today's active L.",
       "Active L is held constant (no liquidity migration or competing LPs entering).",
-      "σ is realized from 5-minute pool candles using real elapsed time; missing intervals are not filled. Pool microstructure noise can bias σ upward.",
+      `σ = ${ROBUST_ESTIMATOR}, computed from ${SIGMA_CANDLE} pool candles using real elapsed time. Missing candles are never filled: a return exists only between two grid points that both have a candle. The naive 5m σ is shown for transparency; pool microstructure noise biases it upward.`,
       "Net yield = Fee APR − Modeled LVR drag, on position value, while in range; out of range both are 0.",
+      "Range width scales fee APR and LVR drag by the same factor (both are per unit of liquidity, divided by the same position value), so it changes the size of net yield, not its sign.",
+      `Downtime: Monte Carlo (constant σ, 15-minute steps) and replay (actual 1h high/low history) use the same horizon and the same range relative to the entry price. Replay needs at least 10 non-overlapping windows or it is reported as insufficient history.`,
     ],
     coingeckoFields: {
       [`/onchain/networks/solana/pools/${cfg.address}`]: {
@@ -206,7 +256,8 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
         quote_token_price_usd: a.quote_token_price_usd,
         "price_change_percentage.h24": a.price_change_percentage.h24,
       },
-      [`/onchain/networks/solana/pools/${cfg.address}/ohlcv/minute?aggregate=5&currency=token`]: { candles: c5.length, firstClose: c5[0]?.c ?? null, lastClose: c5[c5.length - 1]?.c ?? null, fields: "[t,o,h,l,c,v]" },
+      [`/onchain/networks/solana/pools/${cfg.address}/ohlcv/minute?aggregate=5&currency=token`]: { candles: c5.length, firstClose: c5[0]?.c ?? null, lastClose: c5[c5.length - 1]?.c ?? null, fields: "[t,o,h,l,c,v] (v = volume in quote-token units)" },
+      ...(c1h ? { [`/onchain/networks/solana/pools/${cfg.address}/ohlcv/hour?aggregate=1&currency=token`]: { candles: c1h.length, first: c1h[0]?.t ?? null, last: c1h[c1h.length - 1]?.t ?? null, usedFor: "downtime replay (high/low)" } } : {}),
     },
     referenceFields: ref.rawFields,
   };
@@ -237,18 +288,20 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
     },
     model: {
       sigma,
-      sigmaCandles: vol.candles,
+      sigmaCandles: c5.length,
+      sigmaInfo: sig,
       sigmaByRegime: sigReg,
+      regimeYield,
       range: { lo: snapped.lo, hi: snapped.hi, tickLower: snapped.tickLower, tickUpper: snapped.tickUpper, pct: round(pct, 4) },
       yield: y,
       lvrQuotePerDayActive: lvrQuoteYear / 365,
       lvrUsdPerDayActive: (lvrQuoteYear / 365) * quoteUsd,
-      downtime: { simulatedOutOfRange: sim.outOfRangeFraction, replayOutOfRange: replay.outOfRangeFraction, horizonDays },
+      breakevenVolumeUsdPerDay: (y.breakevenVolumeQuotePerYear / 365) * quoteUsd,
+      downtime: { simulatedOutOfRange: sim.outOfRangeFraction, horizonDays, sigmaUsed: sigma, replay, replaySigma, simulatedAtReplaySigma: simAtReplay },
     },
     inspection,
   };
 }
-
 
 // ---------- Stress planner inputs ----------
 import { stressPlan, type StressRow, type StressScenario } from "./lvr";

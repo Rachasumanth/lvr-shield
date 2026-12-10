@@ -19,6 +19,9 @@ export const TTL = {
   onchain: 15_000,
   ohlcv5m: 5 * 60_000,
   ohlcv1m: 2 * 60_000,
+  ohlcv1h: 60 * 60_000, // 90d of 1h candles for the downtime replay (3 calls per pool): refreshed hourly
+  divergence: 5 * 60_000,
+  compare: 5 * 60_000,
   reference: 5 * 60_000,
   static: 60 * 60_000,
 };

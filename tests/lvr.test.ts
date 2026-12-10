@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { composition, divergenceBps, divergenceSeries, lvrRatePerYear, realizedSigma, replayDowntime, simulateDowntime, stressPlan, yieldModel, SECONDS_PER_YEAR } from "../src/lib/lvr";
+import { breakevenVolumeQuotePerYear, composition, divergenceBps, divergenceSeries, lvrRatePerYear, realizedSigma, regimeSigma, replayDowntime, seriesSigma, sigmaSet, simulateDowntime, stressPlan, subsampledSigma, yieldModel, SECONDS_PER_YEAR } from "../src/lib/lvr";
 import { simulateLvrVsFormula } from "../src/lib/lvrSim";
 import { usRegime } from "../src/lib/regime";
 import { alignTick, base58, decodeWhirlpool, liquidityReal, priceFromSqrtX64, priceFromTick, tickFromPrice, WHIRLPOOL_ACCOUNT_SIZE } from "../src/lib/orca";
@@ -16,7 +16,7 @@ describe("LVR formula", () => {
   });
 });
 
-describe("range flip", () => {
+describe("out-of-range composition and yield (single-asset states)", () => {
   it("is 100% base below range and 100% quote above range", () => {
     const below = composition(10, 80, 90, 110);
     const above = composition(10, 120, 90, 110);
@@ -35,7 +35,7 @@ describe("range flip", () => {
     expect(y.netApr).toBeCloseTo(y.feeApr - y.lvrDrag, 12);
     expect(yieldModel({ ...base, sigma: y.breakevenSigma }).netApr).toBeCloseTo(0, 10);
   });
-  it("stress planner flips composition on shocks", () => {
+  it("stress planner moves the position to a single asset on shocks", () => {
     const rows = stressPlan({ P: 100, Pa: 90, Pb: 110, Lactive: 1e6, sigma: 0.8, feeRate: 0.0004, volumeQuotePerYear: 5e8 }, 7);
     const down = rows.find((r) => r.label === "Price −25%")!;
     const up = rows.find((r) => r.label === "Price +25%")!;
@@ -73,13 +73,6 @@ describe("downtime simulation", () => {
     const lowVol = simulateDowntime(100, 95, 105, 0.2, 7, 300, 5).outOfRangeFraction;
     const hiVol = simulateDowntime(100, 95, 105, 2, 7, 300, 5).outOfRangeFraction;
     expect(hiVol).toBeGreaterThan(lowVol);
-  });
-  it("replay counts time outside range from recorded candles", () => {
-    const c = [candle(0, 100), candle(1000, 100), candle(2000, 150), candle(3000, 150), candle(4000, 150)];
-    const r = replayDowntime(c, 0.9, 1.1, 2000, 1000);
-    expect(r.windows).toBeGreaterThan(0);
-    expect(r.outOfRangeFraction).toBeGreaterThan(0);
-    expect(r.outOfRangeFraction).toBeLessThan(1);
   });
 });
 

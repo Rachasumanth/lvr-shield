@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import WalletProvider from "@/components/WalletProvider";
+import WalletButton from "@/components/WalletButton";
 
 export const metadata: Metadata = {
   title: "LVR Shield",
@@ -10,6 +12,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body>
+        <WalletProvider>
         <header className="top">
           <a href="/" className="brand">
             LVR Shield
@@ -21,6 +24,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <span className="spacer" />
           <span className="badge measured">MEASURED</span>
           <span className="badge model">MODEL ESTIMATE</span>
+          <WalletButton />
         </header>
         <main>{children}</main>
         <footer className="foot">
@@ -37,6 +41,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             · Price and market data from the CoinGecko API (Analyst plan).
           </p>
         </footer>
+        </WalletProvider>
       </body>
     </html>
   );

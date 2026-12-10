@@ -1,0 +1,95 @@
+"use client";
+import { useEffect, useState } from "react";
+import type { Compare } from "@/lib/compare";
+import { mult, pct, pct0, pctOrInsufficient, sci, usd } from "@/lib/format";
+import { Measured, Model } from "./Badges";
+
+const cls = (x: number) => (!Number.isFinite(x) ? "" : x >= 0 ? "pos" : "neg");
+
+export default function FeeTierCompare({ address }: { address: string }) {
+  const [data, setData] = useState<Compare | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setData(null);
+    fetch(`/api/pools/${address}/compare`)
+      .then(async (r) => {
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error ?? r.statusText);
+        if (alive) setData(j);
+      })
+      .catch((e) => alive && setErr((e as Error).message));
+    return () => {
+      alive = false;
+    };
+  }, [address]);
+
+  return (
+    <section className="card" style={{ marginTop: 16 }}>
+      <h3>Same pair, other pools / fee tiers {data && <span className="muted small">({data.pair}, Orca)</span>}</h3>
+      {err && <div className="err">Failed to load comparison: {err}</div>}
+      {!data && !err && <p className="muted">Looking up sibling pools (CoinGecko token pools + Whirlpool accounts)…</p>}
+      {data && (
+        <>
+          {data.message && <div className="note small">{data.message}</div>}
+          <table>
+            <thead>
+              <tr className="groups">
+                <th />
+                <th colSpan={4} className="gm">
+                  MEASURED
+                </th>
+                <th colSpan={6} className="gx">
+                  MODEL ESTIMATE (same ±{data.rangePct}% default range)
+                </th>
+              </tr>
+              <tr className="cols">
+                <th>Pool</th>
+                <th className="sepm">TVL</th>
+                <th>24h volume</th>
+                <th>Fee tier (on-chain)</th>
+                <th>Active L</th>
+                <th className="sepx">σ robust</th>
+                <th>Fee APR</th>
+                <th>LVR drag</th>
+                <th>Net APR</th>
+                <th>Volume coverage</th>
+                <th>Range half-width</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((r) => (
+                <tr key={r.address}>
+                  <td>
+                    {r.curated && !r.isSelf ? <a href={`/pool/${r.address}`}>{r.name}</a> : r.name} <span className="muted small">{r.address.slice(0, 4)}…{r.address.slice(-4)}</span> {r.isSelf && <span className="pill">this pool</span>}
+                    {!r.curated && <span className="pill" title="Not in the curated list: read-only comparison, no staging offered">read-only</span>}
+                  </td>
+                  <td className="sepm">{usd(r.tvlUsd)}</td>
+                  <td>{usd(r.volume24hUsd)}</td>
+                  <td>
+                    {pct0(r.feeTierPct)} <span className="muted small">(tick {r.tickSpacing})</span>
+                  </td>
+                  <td>{sci(r.activeL)}</td>
+                  <td className="sepx" title={r.sigmaSource}>
+                    {pctOrInsufficient(r.sigma, 0)}
+                    {r.sigmaSource.startsWith("pair") && <span className="warnmark"> †</span>}
+                  </td>
+                  <td>{pct(r.feeApr)}</td>
+                  <td>{pct(r.lvrDrag)}</td>
+                  <td className={cls(r.netApr)}>{pct(r.netApr)}</td>
+                  <td className={Number.isFinite(r.volumeCoverage) ? (r.volumeCoverage >= 1 ? "pos" : "neg") : ""}>{mult(r.volumeCoverage)}</td>
+                  <td>{pct0(r.rangePct, 1)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted small">
+            <Measured /> columns: CoinGecko pool TVL and 24h volume; fee tier read from each Whirlpool account on-chain (CoinGecko lists no fee tier for Orca pools). <Model /> columns use each pool's own active liquidity, fee tier and 24h volume at the same default ±{data.rangePct}% range (snapped to its tick spacing), so rows are directly comparable. σ is each pool's own robust σ from its 5m candles; † marks a row that fell back to this pool's σ because its own candles had too few returns. Siblings are discovered in the top {data.scanned.poolsSeen} {data.scanned.tokenSymbol} pools CoinGecko lists ({data.scanned.pages} page{data.scanned.pages === 1 ? "" : "s"}), so very small pools may not appear. Siblings outside the curated list are read-only here.
+          </p>
+          {data.skipped.length > 0 && <p className="muted small">Skipped: {data.skipped.map((s) => `${s.address.slice(0, 6)}… (${s.reason})`).join("; ")}</p>}
+        </>
+      )}
+    </section>
+  );
+}

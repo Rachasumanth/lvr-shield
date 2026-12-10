@@ -1,6 +1,6 @@
 import { buildSnapshot } from "@/lib/board";
 import { cached } from "@/lib/cache";
-import { getPool } from "@/lib/coingecko";
+import { getPoolsMulti } from "@/lib/coingecko";
 import { TTL } from "@/lib/config";
 import { handle, json } from "@/lib/http";
 import { POOLS, POOLS_GENERATED_AT } from "@/lib/pools";
@@ -24,9 +24,12 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R
 export async function GET() {
   try {
     const body = await cached("board", TTL.live, async () => {
+      // one CoinGecko call for every pool's details instead of one call per pool
+      const pools = await getPoolsMulti(POOLS.map((p) => p.address));
       const results = await mapLimit(POOLS, 4, async (cfg) => {
         try {
-          const s = await buildSnapshot(cfg, { full: false }, { pool: await getPool(cfg.address) });
+          if (!pools[cfg.address]) throw new Error("pool missing from CoinGecko multi-pool response");
+          const s = await buildSnapshot(cfg, { full: false }, { pool: pools[cfg.address] });
           return { ok: true as const, snapshot: s };
         } catch (e) {
           return { ok: false as const, address: cfg.address, name: cfg.name, error: (e as Error).message.replace(/api-key=[^&\s"']+/gi, "api-key=***") };

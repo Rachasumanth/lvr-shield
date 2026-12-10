@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { Snapshot } from "@/lib/board";
-import { bps, pct, pct0, usd } from "@/lib/format";
+import { divergenceCell, divergenceTip, mult, pct, pct0, pctOrInsufficient, usd } from "@/lib/format";
 
 type Board = { asOf: string; poolsVerifiedAt: string; pools: Snapshot[]; errors: { name: string; error: string }[] };
 type Filter = "all" | "spl" | "tokenized-stock";
@@ -35,13 +35,13 @@ export default function Home() {
   }, []);
 
   const rows = (data?.pools ?? []).filter((p) => filter === "all" || p.category === filter);
-  const cls = (x: number) => (x >= 0 ? "pos" : "neg");
+  const cls = (x: number) => (!Number.isFinite(x) ? "" : x >= 0 ? "pos" : "neg");
 
   return (
     <>
       <h1>Pool board</h1>
       <p className="muted">
-        Curated Orca Whirlpool pools with verified minutely OHLCV and CoinGecko global reference coverage. Hypothetical position: ±10% range around the current price. LVR and net yield are model estimates, never measurements.
+        Curated Orca Whirlpool pools with verified minutely OHLCV and CoinGecko global reference coverage. Hypothetical position: ±10% range around the current price. LVR and net yield are model estimates, never measurements. σ is a noise-robust estimate (30-minute subsampled realized variance), not the raw 5-minute figure.
       </p>
       <div className="tabs">
         {(["all", "spl", "tokenized-stock"] as Filter[]).map((f) => (
@@ -54,6 +54,7 @@ export default function Home() {
       {!data && !err && <p className="muted">Loading live pool state (first load can take ~10s while caches warm)…</p>}
       {data && (
         <>
+          <div className="tablewrap">
           <table>
             <thead>
               <tr className="groups">
@@ -61,7 +62,7 @@ export default function Home() {
                 <th colSpan={4} className="gm">
                   MEASURED
                 </th>
-                <th colSpan={5} className="gx">
+                <th colSpan={7} className="gx">
                   MODEL ESTIMATE
                 </th>
               </tr>
@@ -70,35 +71,46 @@ export default function Home() {
                 <th className="sepm">TVL</th>
                 <th>24h volume</th>
                 <th>Fee tier</th>
-                <th>Divergence vs CG ref</th>
-                <th className="sepx">σ (annualized)</th>
+                <th title="Mean absolute difference between the pool close and the CoinGecko Global Multi-Venue / Multi-Issuer Reference Price, last 24h">Divergence 24h (mean |bps|)</th>
+                <th className="sepx" title="Annualized, 30-minute subsampled realized variance averaged over 6 offsets of 5-minute candles">σ robust (annualized)</th>
                 <th>Fee APR</th>
                 <th>LVR drag</th>
                 <th>Net yield</th>
-                <th>Out-of-range ({data.pools[0]?.model.downtime.horizonDays}d)</th>
+                <th title="Daily volume at which fee APR = LVR drag at the current σ, L and fee tier (independent of range width)">Breakeven volume / day</th>
+                <th title="Actual 24h volume ÷ breakeven volume. Above 1× the pool covers its LVR at the current σ.">Volume coverage</th>
+                <th>Out-of-range {data.pools[0]?.model.downtime.horizonDays}d (simulated)</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((p) => (
-                <tr key={p.address}>
-                  <td>
-                    <a href={`/pool/${p.address}`}>{p.name}</a> {p.category === "tokenized-stock" && <span className="pill">stock</span>}
-                  </td>
-                  <td className="sepm">{usd(p.measured.tvlUsd)}</td>
-                  <td>{usd(p.measured.volume24hUsd)}</td>
-                  <td>{pct0(p.measured.feeTierPct)}</td>
-                  <td>{bps(p.measured.divergenceNowBps)}</td>
-                  <td className="sepx">{pct(p.model.sigma, 0)}</td>
-                  <td>{pct(p.model.yield.feeApr)}</td>
-                  <td>{pct(p.model.yield.lvrDrag)}</td>
-                  <td className={cls(p.model.yield.netApr)}>{pct(p.model.yield.netApr)}</td>
-                  <td>{pct(p.model.downtime.simulatedOutOfRange, 0)}</td>
-                </tr>
-              ))}
+              {rows.map((p) => {
+                const si = p.model.sigmaInfo;
+                const cov = p.model.yield.volumeCoverage;
+                return (
+                  <tr key={p.address}>
+                    <td>
+                      <a href={`/pool/${p.address}`}>{p.name}</a> {p.category === "tokenized-stock" && <span className="pill">stock</span>}
+                    </td>
+                    <td className="sepm">{usd(p.measured.tvlUsd)}</td>
+                    <td>{usd(p.measured.volume24hUsd)}</td>
+                    <td>{pct0(p.measured.feeTierPct)}</td>
+                    <td title={divergenceTip(p.measured.divergence24h)}>{divergenceCell(p.measured.divergence24h)}</td>
+                    <td className="sepx" title={si.flagged ? `Robust σ differs from the CoinGecko reference-series σ (${pctOrInsufficient(si.reference, 0)}) by ${si.robustVsReferencePct?.toFixed(0)}%` : `Reference-series σ ${pctOrInsufficient(si.reference, 0)}; naive 5m σ ${pctOrInsufficient(si.naive5m, 0)} (noisy)`}>
+                      {pctOrInsufficient(p.model.sigma, 0)} {si.flagged && <span className="warnmark">⚠</span>}
+                    </td>
+                    <td>{pct(p.model.yield.feeApr)}</td>
+                    <td>{pct(p.model.yield.lvrDrag)}</td>
+                    <td className={cls(p.model.yield.netApr)}>{pct(p.model.yield.netApr)}</td>
+                    <td>{usd(p.model.breakevenVolumeUsdPerDay)}</td>
+                    <td className={Number.isFinite(cov) ? (cov >= 1 ? "pos" : "neg") : ""}>{mult(cov)}</td>
+                    <td>{pct(p.model.downtime.simulatedOutOfRange, 0)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
+          </div>
           <p className="muted small">
-            As of {new Date(data.asOf).toLocaleTimeString()} · pool set verified {new Date(data.poolsVerifiedAt).toLocaleString()} · refreshes every 60s. Divergence = onchain pool price vs the CoinGecko Global Multi-Venue / Multi-Issuer Reference Price.
+            As of {new Date(data.asOf).toLocaleTimeString()} · pool set verified {new Date(data.poolsVerifiedAt).toLocaleString()} · refreshes every 60s. Divergence = pool 5-minute closes vs the CoinGecko Global Multi-Venue / Multi-Issuer Reference Price (n/a = too few aligned samples). ⚠ = robust σ differs from the reference-series σ by more than 25%.
           </p>
           {data.errors.length > 0 && <div className="warn small">Some pools failed to load and are hidden: {data.errors.map((e) => e.name).join(", ")}</div>}
         </>

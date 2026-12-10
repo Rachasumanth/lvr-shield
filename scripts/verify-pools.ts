@@ -77,8 +77,8 @@ async function verify(c: Cand) {
   let c5: Candle[] = [];
   let c1: Candle[] = [];
   try {
-    c5 = await getPoolOhlcv(c.address, { timeframe: "minute", aggregate: 5, bars: BARS_5M });
-    c1 = await getPoolOhlcv(c.address, { timeframe: "minute", aggregate: 1, bars: 360 });
+    c5 = await getPoolOhlcv(c.address, { timeframe: "minute", aggregate: 5, lookbackDays: BARS_5M / 288 });
+    c1 = await getPoolOhlcv(c.address, { timeframe: "minute", aggregate: 1, lookbackDays: 0.25 });
   } catch (e) {
     reasons.push(`ohlcv failed: ${(e as Error).message}`);
   }

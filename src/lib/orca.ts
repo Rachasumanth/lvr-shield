@@ -1,5 +1,6 @@
 import { config, TTL, WHIRLPOOL_PROGRAM_ID } from "./config";
 import { cached } from "./cache";
+import { POOLS } from "./pools";
 
 // bs58 encode for 32-byte keys (no extra dependency).
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -64,14 +65,25 @@ export function decodeWhirlpool(address: string, data: Uint8Array, decimalsA: nu
   };
 }
 
-async function rpc<T>(method: string, params: unknown[]): Promise<T> {
+async function rpc<T>(method: string, params: unknown[], attempt = 0): Promise<T> {
   const res = await fetch(config.rpcUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     cache: "no-store",
   });
-  const j = (await res.json()) as { result?: T; error?: { message: string } };
+  const text = await res.text();
+  let j: { result?: T; error?: { message: string } };
+  try {
+    j = JSON.parse(text);
+  } catch {
+    j = { error: { message: `HTTP ${res.status}` } };
+  }
+  // The shared RPC endpoint rate-limits bursts (the board reads ~15 accounts at once): back off and retry instead of failing the pool.
+  if ((res.status === 429 || /rate limit|too many requests/i.test(j.error?.message ?? "")) && attempt < 4) {
+    await new Promise((r) => setTimeout(r, 300 * 2 ** attempt + Math.random() * 200));
+    return rpc<T>(method, params, attempt + 1);
+  }
   if (j.error) throw new Error(`RPC ${method}: ${j.error.message}`);
   return j.result as T;
 }
@@ -83,7 +95,13 @@ async function getAccount(address: string): Promise<{ data: Uint8Array; owner: s
   return { data: new Uint8Array(Buffer.from(r.value.data[0], "base64")), owner: r.value.owner, slot: r.context.slot };
 }
 
+// Mint decimals never change, and the curated pools were verified against the chain (scripts/verify-pools.ts), so the known mints
+// need no RPC call. This keeps a cold board load to ~15 getAccountInfo calls, under the public RPC's per-method rate limit.
+const KNOWN_DECIMALS = new Map<string, number>(POOLS.flatMap((p) => [[p.base.mint, p.base.decimals], [p.quote.mint, p.quote.decimals]] as [string, number][]));
+
 async function mintDecimals(mint: string): Promise<number> {
+  const known = KNOWN_DECIMALS.get(mint);
+  if (known !== undefined) return known;
   return cached(`mintdec:${mint}`, TTL.static, async () => {
     const a = await getAccount(mint);
     return a.data[44]; // SPL Mint layout: decimals at byte 44 (also valid for Token-2022)

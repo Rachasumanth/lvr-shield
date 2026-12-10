@@ -1,0 +1,172 @@
+// "Same pair, other pools / fee tiers" (read-only comparison, MODEL ESTIMATE for the yield columns).
+// Discovery: CoinGecko GET /onchain/networks/solana/tokens/{mint}/pools lists a token's top pools (20 per page, ordered by volume+liquidity).
+// We scan up to MAX_PAGES pages of the less common token of the pair, keep Orca pools whose two tokens are exactly the pair, and read the
+// fee tier from the Whirlpool account on-chain (CoinGecko's pool_fee_percentage is null for Orca). Siblings need not be in data/pools.json,
+// but every address must be a valid base58 pubkey, appear in the CoinGecko response, and decode as a Whirlpool of the same two mints.
+import { getPool, getPoolOhlcv, getTokenPools, type CgTokenPool } from "./coingecko";
+import { cached } from "./cache";
+import { TTL } from "./config";
+import { defaultRange, DEFAULT_RANGE_PCT, LOOKBACK_DAYS, orientationFor, snapRange } from "./board";
+import { subsampledSigma, ROBUST_SAMPLE_SEC, yieldModel } from "./lvr";
+import { fetchWhirlpool, liquidityReal, priceFromSqrtX64 } from "./orca";
+import type { PoolCfg } from "./pools";
+
+export const MAX_SIBLINGS = 5;
+export const MAX_PAGES = 5;
+const HUBS = new Set([
+  "So11111111111111111111111111111111111111112", // SOL
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+]);
+const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+export type CompareRow = {
+  address: string;
+  name: string;
+  isSelf: boolean;
+  curated: boolean; // in data/pools.json (siblings that are not curated cannot be staged)
+  feeTierPct: number;
+  tickSpacing: number;
+  tvlUsd: number;
+  volume24hUsd: number;
+  activeL: number;
+  sigma: number; // NaN/null = insufficient data
+  sigmaSource: string;
+  sigmaReturnsPerOffset: number;
+  rangePct: number; // actual half-width after tick snapping
+  feeApr: number;
+  lvrDrag: number;
+  netApr: number;
+  volumeCoverage: number;
+  inRange: boolean;
+};
+
+export type Compare = {
+  asOf: string;
+  pair: string;
+  rangePct: number;
+  scanned: { token: string; tokenSymbol: string; pages: number; poolsSeen: number; orcaPairPools: number };
+  rows: CompareRow[]; // self first, then siblings by TVL
+  siblings: number;
+  skipped: { address: string; reason: string }[];
+  message: string | null;
+};
+
+const mintOf = (id: string) => id.replace(/^solana_/, "");
+
+export async function buildCompare(cfg: PoolCfg, curatedAddresses: Set<string>): Promise<Compare> {
+  const scan = !HUBS.has(cfg.base.mint) ? cfg.base : !HUBS.has(cfg.quote.mint) ? cfg.quote : cfg.base;
+  const pair = new Set([cfg.base.mint, cfg.quote.mint]);
+  const seen: CgTokenPool[] = [];
+  let pages = 0;
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const r = await getTokenPools(scan.mint, page);
+    pages++;
+    seen.push(...r.data);
+    if (r.data.length < 20) break;
+  }
+  const skipped: Compare["skipped"] = [];
+  const matches = new Map<string, CgTokenPool>();
+  for (const p of seen) {
+    if (p.relationships.dex.data.id !== "orca") continue;
+    const a = mintOf(p.relationships.base_token.data.id);
+    const b = mintOf(p.relationships.quote_token.data.id);
+    if (!(pair.has(a) && pair.has(b) && a !== b)) continue;
+    const addr = p.attributes.address;
+    if (!B58.test(addr)) {
+      skipped.push({ address: String(addr).slice(0, 12), reason: "not a valid base58 address" });
+      continue;
+    }
+    matches.set(addr, p);
+  }
+  const self = matches.get(cfg.address);
+  const siblings = [...matches.values()]
+    .filter((p) => p.attributes.address !== cfg.address)
+    .sort((x, y) => Number(y.attributes.reserve_in_usd) - Number(x.attributes.reserve_in_usd))
+    .slice(0, MAX_SIBLINGS);
+
+  const targets: { addr: string; cg: CgTokenPool | undefined; isSelf: boolean }[] = [{ addr: cfg.address, cg: self, isSelf: true }, ...siblings.map((p) => ({ addr: p.attributes.address, cg: p, isSelf: false }))];
+  const built = await Promise.all(
+    targets.map(async (t) => {
+      try {
+        return await rowFor(cfg, t.addr, t.cg, t.isSelf, curatedAddresses);
+      } catch (e) {
+        const msg = (e as Error).message;
+        skipped.push({ address: t.addr, reason: /not owned by the Orca Whirlpool program/.test(msg) ? "not a Whirlpool (concentrated-liquidity) account, e.g. a legacy Orca AMM pool: no fee tier or active L to read" : msg.slice(0, 160) });
+        return null;
+      }
+    }),
+  );
+  const selfRow = built[0];
+  // pair sigma = the curated pool's own robust sigma; used only when a sibling's own candles are too few
+  const rows = built.filter((r): r is NonNullable<typeof r> => !!r).map((r) => {
+    if (r.row.sigmaSource === "pending-pair-fallback" && selfRow) {
+      const y = yieldFor(r.ctx, selfRow.row.sigma);
+      return { ...r.row, ...y, sigma: selfRow.row.sigma, sigmaSource: `pair σ from ${cfg.name} (this pool's own 5m candles had too few returns: ${r.row.sigmaReturnsPerOffset}/offset)` };
+    }
+    return r.row;
+  });
+  const sibs = rows.filter((r) => !r.isSelf).sort((a, b) => b.tvlUsd - a.tvlUsd);
+  const ordered = [...rows.filter((r) => r.isSelf), ...sibs];
+  return {
+    asOf: new Date().toISOString(),
+    pair: `${cfg.base.symbol} / ${cfg.quote.symbol}`,
+    rangePct: DEFAULT_RANGE_PCT,
+    scanned: { token: scan.mint, tokenSymbol: scan.symbol, pages, poolsSeen: seen.length, orcaPairPools: matches.size },
+    rows: ordered,
+    siblings: sibs.length,
+    skipped,
+    message: sibs.length
+      ? null
+      : `No other Orca Whirlpool for ${cfg.base.symbol} / ${cfg.quote.symbol} appears in the top ${seen.length} ${scan.symbol} pools that CoinGecko lists (${pages} page${pages === 1 ? "" : "s"}). This is the only Orca fee tier for this pair that CoinGecko surfaces${skipped.length ? `; ${skipped.length} other Orca pool(s) of this pair were skipped (see below)` : ""}.`,
+  };
+}
+
+type Ctx = { P: number; Pa: number; Pb: number; L: number; feeRate: number; protocolFeeRate: number; volumeQuotePerYear: number };
+function yieldFor(c: Ctx, sigma: number) {
+  const y = yieldModel({ ...c, Lactive: c.L, sigma });
+  return { feeApr: y.feeApr, lvrDrag: y.lvrDrag, netApr: y.netApr, volumeCoverage: y.volumeCoverage, inRange: y.inRange };
+}
+
+async function rowFor(cfg: PoolCfg, address: string, cg: CgTokenPool | undefined, isSelf: boolean, curated: Set<string>) {
+  if (!cg && isSelf) {
+    const p = await getPool(address); // the curated pool may fall outside the scanned pages; it is still a CoinGecko-served pool
+    cg = { id: p.data.id, attributes: p.data.attributes, relationships: p.data.relationships };
+  }
+  if (!cg) throw new Error("not in the CoinGecko token-pools response");
+  const wp = await fetchWhirlpool(address); // also verifies the account is owned by the Whirlpool program
+  const mints = new Set([wp.tokenMintA, wp.tokenMintB]);
+  if (!(mints.has(cfg.base.mint) && mints.has(cfg.quote.mint))) throw new Error("on-chain Whirlpool tokens do not match the pair");
+  const ecfg: PoolCfg = { ...cfg, address, name: cg.attributes.name, flipped: wp.tokenMintA === cfg.quote.mint, tickSpacing: wp.tickSpacing, feeRate: wp.feeRate };
+  const o = orientationFor(ecfg, wp.decimalsA, wp.decimalsB);
+  const P = o.P(priceFromSqrtX64(wp.sqrtPriceX64, wp.decimalsA, wp.decimalsB));
+  const L = liquidityReal(wp.liquidityRaw, wp.decimalsA, wp.decimalsB);
+  const a = cg.attributes;
+  const quoteIsCgQuote = mintOf(cg.relationships.quote_token.data.id) === cfg.quote.mint;
+  const quoteUsd = Number(quoteIsCgQuote ? a.quote_token_price_usd : a.base_token_price_usd);
+  const vol24 = Number(a.volume_usd.h24);
+  const snapped = snapRange(ecfg, wp, defaultRange(P));
+  const c5 = await getPoolOhlcv(address, { timeframe: "minute", aggregate: 5, lookbackDays: LOOKBACK_DAYS });
+  const own = subsampledSigma(c5, { sampleSec: ROBUST_SAMPLE_SEC });
+  const ctx: Ctx = { P, Pa: snapped.lo, Pb: snapped.hi, L, feeRate: wp.feeRate / 1_000_000, protocolFeeRate: wp.protocolFeeRate, volumeQuotePerYear: quoteUsd > 0 ? (vol24 / quoteUsd) * 365 : NaN };
+  const ownOk = Number.isFinite(own.sigma);
+  const row: CompareRow = {
+    address,
+    name: a.name,
+    isSelf,
+    curated: curated.has(address),
+    feeTierPct: (wp.feeRate / 1_000_000) * 100,
+    tickSpacing: wp.tickSpacing,
+    tvlUsd: Number(a.reserve_in_usd),
+    volume24hUsd: vol24,
+    activeL: L,
+    sigma: own.sigma,
+    sigmaSource: ownOk ? `own 5m candles (${own.returnsPerOffset} returns/offset)` : "pending-pair-fallback",
+    sigmaReturnsPerOffset: own.returnsPerOffset,
+    rangePct: ((snapped.hi - snapped.lo) / 2 / P) * 100,
+    ...yieldFor(ctx, own.sigma),
+  };
+  return { row, ctx };
+}
+
+export const compareCache = (cfg: PoolCfg, curated: Set<string>) => cached(`compare:${cfg.address}`, TTL.compare, () => buildCompare(cfg, curated));

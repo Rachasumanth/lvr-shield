@@ -2,11 +2,13 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Snapshot } from "@/lib/board";
 import type { StressRow } from "@/lib/lvr";
-import { bps, num2, pct, pct0, price, sci, usd } from "@/lib/format";
+import { bps, divergenceCell, divergenceTip, mult, num2, pct, pct0, pctOrInsufficient, price, sci, usd } from "@/lib/format";
+import type { RegimeYieldRow } from "@/lib/regimeYield";
 import { Measured, Model } from "./Badges";
 import StagePanel from "./StagePanel";
+import FeeTierCompare from "./FeeTierCompare";
 
-const cls = (x: number) => (x >= 0 ? "pos" : "neg");
+const cls = (x: number) => (!Number.isFinite(x) ? "" : x >= 0 ? "pos" : "neg");
 
 export default function PoolView({ address }: { address: string }) {
   const [snap, setSnap] = useState<Snapshot | null>(null);
@@ -90,12 +92,12 @@ export default function PoolView({ address }: { address: string }) {
             <div>{price(m.referencePrice)}</div>
             <div>Divergence now (pool vs reference)</div>
             <div>{bps(m.divergenceNowBps)}</div>
-            <div>Divergence 24h: mean |Δ| / p95 |Δ| ({m.divergence24h.n} samples)</div>
-            <div>
-              {num2(m.divergence24h.meanAbsBps, 1)} / {num2(m.divergence24h.p95AbsBps, 1)} bps
+            <div title={divergenceTip(m.divergence24h)}>Divergence 24h: mean |Δ| / p95 |Δ|</div>
+            <div title={divergenceTip(m.divergence24h)}>
+              {m.divergence24h.sufficient ? `${divergenceCell(m.divergence24h)} / ${num2(m.divergence24h.p95AbsBps, 1)} bps (${m.divergence24h.n} samples)` : `n/a (${m.divergence24h.n} aligned samples, need ${m.divergence24h.minSamples})`}
             </div>
             <div>Mean signed divergence 24h</div>
-            <div>{bps(m.divergence24h.meanBps)}</div>
+            <div>{m.divergence24h.sufficient ? bps(m.divergence24h.meanBps) : "n/a"}</div>
             <div>Price change 24h</div>
             <div className={cls(m.priceChange24hPct)}>{pct0(m.priceChange24hPct)}</div>
             <div>Active tick / spacing</div>
@@ -110,8 +112,8 @@ export default function PoolView({ address }: { address: string }) {
             <Model /> Model output (not measured)
           </h3>
           <div className="kv">
-            <div>σ annualized (realized, 5m candles, {ins.lookback.days}d)</div>
-            <div>{pct(md.sigma, 1)}</div>
+            <div>σ annualized (robust: 30m subsampled RV, {ins.lookback.days}d)</div>
+            <div>{pctOrInsufficient(md.sigma, 1)}</div>
             <div>Hypothetical range ({pct0(md.range.pct, 1)} half-width)</div>
             <div>
               {price(md.range.lo)} – {price(md.range.hi)}
@@ -128,19 +130,25 @@ export default function PoolView({ address }: { address: string }) {
             </div>
             <div>Break-even σ</div>
             <div>{pct(md.yield.breakevenSigma, 0)}</div>
+            <div>Break-even daily volume (net yield = 0)</div>
+            <div>{usd(md.breakevenVolumeUsdPerDay)}</div>
+            <div>Volume coverage (24h volume ÷ break-even)</div>
+            <div className={Number.isFinite(md.yield.volumeCoverage) ? (md.yield.volumeCoverage >= 1 ? "pos" : "neg") : ""}>{mult(md.yield.volumeCoverage)}</div>
             <div>Active-liquidity LVR per day</div>
             <div>
               {usd(md.lvrUsdPerDayActive)} ({sci(md.lvrQuotePerDayActive)} {q})
             </div>
-            <div>Simulated out-of-range time ({md.downtime.horizonDays}d GBM)</div>
-            <div>{pct(md.downtime.simulatedOutOfRange, 0)}</div>
-            <div>Replay out-of-range time (24h windows, recorded prices)</div>
-            <div>{pct(md.downtime.replayOutOfRange, 0)}</div>
           </div>
           {!md.yield.inRange && <div className="warn small">This range does not contain the current price: modeled fees and LVR are both 0.</div>}
+          {md.sigmaInfo.flagged && (
+            <div className="sigma-warn small">
+              ⚠ Robust σ ({pctOrInsufficient(md.sigmaInfo.robust, 0)}) differs from the CoinGecko reference-series σ ({pctOrInsufficient(md.sigmaInfo.reference, 0)}) by {md.sigmaInfo.robustVsReferencePct?.toFixed(0)}% over the same window (threshold 25%). The pool price may be noisier, staler or moving differently than the global reference; treat LVR figures with extra caution.
+            </div>
+          )}
         </section>
       </div>
 
+      <DowntimeCard snap={snap} />
       {snap.category === "tokenized-stock" && <RegimeCard snap={snap} />}
 
       <details className="drawer">
@@ -182,10 +190,10 @@ export default function PoolView({ address }: { address: string }) {
             </div>
             <div>Lookback window</div>
             <div>
-              {ins.lookback.days}d of {ins.lookback.candle} candles ({ins.lookback.candles}) {ins.lookback.from?.slice(0, 16)} → {ins.lookback.to?.slice(0, 16)}
+              {ins.lookback.days}d of {ins.lookback.candle} candles ({ins.lookback.candles} with trades) {ins.lookback.from?.slice(0, 16)} → {ins.lookback.to?.slice(0, 16)}
             </div>
-            <div>σ annualized</div>
-            <div>{pct(ins.sigmaAnnualized, 2)}</div>
+            <div>σ used by the model (robust)</div>
+            <div>{pctOrInsufficient(ins.sigmaAnnualized, 2)}</div>
             <div>Fee rate (LP+protocol) / protocol share</div>
             <div>
               {pct(ins.feeRate, 3)} / {num2(ins.protocolFeeRatePct, 1)}%
@@ -193,6 +201,8 @@ export default function PoolView({ address }: { address: string }) {
             <div>24h volume in {q}, annualized (×365)</div>
             <div>{sci(ins.volumeQuotePerYear)}</div>
           </div>
+          <SigmaTable snap={snap} />
+          <BreakevenAlgebra snap={snap} />
           <h4>Assumptions</h4>
           <ul>
             {ins.assumptions.map((a) => (
@@ -206,48 +216,235 @@ export default function PoolView({ address }: { address: string }) {
         </div>
       </details>
 
+      <FeeTierCompare address={snap.address} />
       <Planner snap={snap} lo={lo} hi={hi} setLo={setLo} setHi={setHi} horizon={horizon} setHorizon={setHorizon} onApply={() => load({ lo, hi })} busy={busy} />
       <StagePanel snap={snap} lo={lo} hi={hi} />
     </>
   );
 }
 
-function RegimeCard({ snap }: { snap: Snapshot }) {
-  const reg = snap.model.sigmaByRegime;
-  const div = snap.measured.divergenceByRegime;
-  const names: Record<string, string> = { "us-market-hours": "US market hours (Mon–Fri 09:30–16:00 ET)", "off-hours": "Off-hours (weekday nights)", weekend: "Weekend" };
+function SigmaTable({ snap }: { snap: Snapshot }) {
+  const si = snap.model.sigmaInfo;
+  const ins = snap.inspection;
+  const refDt = si.referenceSampleSec ? `${(si.referenceSampleSec / 60).toFixed(0)}m` : "n/a";
   return (
-    <section className="card" style={{ marginTop: 16 }}>
-      <h3>Regime split (timestamp-based, {snap.inspection.lookback.days}d)</h3>
+    <>
+      <h4>
+        Volatility estimators <Model>MODEL INPUT</Model>
+      </h4>
+      <p className="small">
+        <b>Estimator:</b> {si.estimator}. Sampling interval {si.sampleSec / 60}m, {si.offsets} offsets (every 5-minute grid shift is used and the {si.offsets} realized variances are pooled as Σr² ÷ Σdt). Returns are formed only between two grid points that both have a candle, divided by the real elapsed time; missing candles are never filled. Window {si.window.from?.slice(0, 16) ?? "n/a"} → {si.window.to?.slice(0, 16) ?? "n/a"} UTC, {si.returns} pooled returns ({si.returnsPerOffset} per offset).
+      </p>
       <table>
         <thead>
           <tr>
-            <th>Regime</th>
-            <th>
-              σ annualized <Model>MODEL INPUT</Model>
-            </th>
-            <th>
-              Mean |divergence| <Measured />
-            </th>
-            <th>
-              p95 |divergence| <Measured />
-            </th>
-            <th>Samples</th>
+            <th>σ (annualized)</th>
+            <th>Value</th>
+            <th>Notes</th>
           </tr>
         </thead>
         <tbody>
-          {Object.keys(names).map((k) => (
-            <tr key={k}>
-              <td>{names[k]}</td>
-              <td>{pct(reg?.[k]?.sigma, 0)}</td>
-              <td>{num2(div?.[k]?.meanAbsBps, 1)} bps</td>
-              <td>{num2(div?.[k]?.p95AbsBps, 1)} bps</td>
-              <td>{div?.[k]?.n ?? 0}</td>
-            </tr>
-          ))}
+          <tr>
+            <td>
+              <b>Robust 30m (used)</b>
+            </td>
+            <td>
+              <b>{pctOrInsufficient(si.robust, 1)}</b>
+            </td>
+            <td className="left">board, planner and yield model all use this value</td>
+          </tr>
+          <tr>
+            <td>Cross-check 60m subsampled</td>
+            <td>{pctOrInsufficient(si.robust60m, 1)}</td>
+            <td className="left">12 offsets; should be close to the 30m value</td>
+          </tr>
+          <tr>
+            <td>Naive 5m (noisy)</td>
+            <td>{pctOrInsufficient(si.naive5m, 1)}</td>
+            <td className="left">overstated by microstructure noise; shown for transparency only, never used</td>
+          </tr>
+          <tr>
+            <td>CoinGecko reference series</td>
+            <td>{pctOrInsufficient(si.reference, 1)}</td>
+            <td className="left">
+              {si.referenceReturns} returns at ~{refDt}, {si.referenceWindow.from?.slice(0, 16) ?? "n/a"} → {si.referenceWindow.to?.slice(0, 16) ?? "n/a"} UTC
+            </td>
+          </tr>
+          <tr>
+            <td>Robust vs reference</td>
+            <td className={si.flagged ? "neg" : ""}>{si.robustVsReferencePct == null ? "n/a" : `${si.robustVsReferencePct >= 0 ? "+" : ""}${si.robustVsReferencePct.toFixed(1)}%`}</td>
+            <td className="left">{si.flagged ? "⚠ differs by more than 25%" : "within 25%"}</td>
+          </tr>
         </tbody>
       </table>
-      <p className="muted small">Regimes come from timestamps only. Exchange holidays are not modeled and fall into the weekday regimes. Reference series is hourly at 7d resolution.</p>
+      <p className="muted small">
+        Pool candles: {ins.lookback.candles} five-minute candles with trades. Reference: CoinGecko Global Multi-Venue / Multi-Issuer Reference Price series ({snap.category === "tokenized-stock" ? "/rwas/{id}/market_chart" : "/coins/{id}/market_chart"}, hourly at 7d{snap.quote.symbol === "USDC" ? "" : `, base USD ÷ ${snap.quote.symbol} USD`}).
+      </p>
+    </>
+  );
+}
+
+function BreakevenAlgebra({ snap }: { snap: Snapshot }) {
+  const ins = snap.inspection;
+  const md = snap.model;
+  const q = snap.quote.symbol;
+  const sig2 = ins.sigmaAnnualized * ins.sigmaAnnualized;
+  return (
+    <>
+      <h4>
+        Break-even volume algebra <Model />
+      </h4>
+      <div className="algebra">
+        {`fee income per unit liquidity  = lpFee · V / L           (V = quote-token volume per year)
+LVR per unit liquidity         = σ² · √P / 4
+net yield = 0  ⇒  lpFee · V* / L = σ² · √P / 4
+              ⇒  V* = σ² · L · √P / (4 · lpFee)       (range width cancels: both sides are per unit liquidity)
+lpFee = feeRate · (1 − protocol share) = ${num2(ins.feeRate * 100, 4)}% · (1 − ${num2(ins.protocolFeeRatePct, 1)}%) = ${num2(ins.lpFeeRate * 100, 5)}%
+V* = ${num2(sig2, 4)} · ${sci(ins.Lactive_real)} · √${price(ins.P)} / (4 · ${num2(ins.lpFeeRate, 6)}) = ${sci(ins.breakevenVolumeQuotePerYear)} ${q}/yr
+V* per day = V* ÷ 365 × ${q} USD ${num2(ins.quoteUsd, 4)} = ${usd(md.breakevenVolumeUsdPerDay)}/day
+volume coverage = actual 24h volume ÷ V* = ${usd(snap.measured.volume24hUsd)} ÷ ${usd(md.breakevenVolumeUsdPerDay)} = ${mult(md.yield.volumeCoverage)}  (equals fee APR ÷ LVR drag)`}
+      </div>
+    </>
+  );
+}
+
+function DowntimeCard({ snap }: { snap: Snapshot }) {
+  const d = snap.model.downtime;
+  const r = d.replay;
+  return (
+    <section className="card model" style={{ marginTop: 16 }}>
+      <h3>
+        <Model /> Out-of-range time over the {d.horizonDays}-day horizon
+      </h3>
+      <div className="sidebyside">
+        <div className="stat">
+          <div className="muted small">simulated (constant σ = {pctOrInsufficient(d.sigmaUsed, 0)}, GBM Monte Carlo, 600 paths)</div>
+          <div className="big">{pct(d.simulatedOutOfRange, 1)}</div>
+        </div>
+        <div className="stat">
+          <div className="muted small">replayed (actual history, {r ? `n = ${r.windows} windows, ${r.nonOverlapping} non-overlapping` : "n/a"})</div>
+          {r && r.sufficient ? (
+            <>
+              <div className="big">{pct(r.outOfRangeFraction, 1)}</div>
+              <div className="muted small">
+                bounds {pct(r.lowerBound, 1)} – {pct(r.upperBound, 1)} · range edge touched (candle high/low) in {pct(r.breachRate, 0)} of windows
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="big">insufficient history</div>
+              <div className="muted small">{r?.reason ?? "no hourly history available"}</div>
+            </>
+          )}
+        </div>
+      </div>
+      {r && r.sufficient && d.replaySigma !== null && d.simulatedAtReplaySigma !== null && (
+        <div className="note small">
+          Why they can differ: the simulation uses today's robust σ ({pctOrInsufficient(d.sigmaUsed, 0)}); the replay covers {num2(r.lookbackDays, 0)} days whose realized σ was {pctOrInsufficient(d.replaySigma, 0)}. Simulating at that σ gives {pct(d.simulatedAtReplaySigma, 1)} out of range, versus {pct(r.outOfRangeFraction, 1)} replayed.
+        </div>
+      )}
+      <p className="muted small">
+        Same range (relative to the entry price) and same horizon in both. Replay uses {r ? num2(r.lookbackDays, 0) : "up to 90"} days of 1h pool candles, starts a window every hour, and detects a breach from each candle's high and low (not just the close); time out of range assumes the price occupies a candle's low–high span uniformly, with rigorous lower/upper bounds shown. It needs at least 10 non-overlapping windows. Hours without swaps are carried flat at the previous close. Simulated and replayed values differ when real prices have fat tails or volatility clustering that a constant σ cannot produce.
+      </p>
+    </section>
+  );
+}
+
+const fmtN = (x: number) => (Number.isFinite(x) ? x.toLocaleString("en-US") : "n/a");
+
+function RegimeCard({ snap }: { snap: Snapshot }) {
+  const ry = snap.model.regimeYield;
+  const div = snap.measured.divergenceByRegime;
+  const divNames: Record<string, string> = { "us-market-hours": "US market hours", "off-hours": "Weekday off-hours", weekend: "Weekend" };
+  const row = (r: RegimeYieldRow) => (
+    <tr key={r.key} className={r.sub ? "subrow" : ""}>
+      <td>{r.label}</td>
+      <td>{pct(r.timeShare, 0)}</td>
+      {r.status === "ok" ? (
+        <>
+          <td>
+            {pct(r.sigma, 0)} <span className="muted small">({r.returnsPerOffset}/off.)</span>
+          </td>
+          <td>
+            {usd(r.volumeUsdPerDay)} <span className="muted small">({fmtN(r.volumeCandles)} candles)</span>
+          </td>
+          <td>{pct(r.feeApr)}</td>
+          <td>{pct(r.lvrDrag)}</td>
+          <td className={cls(r.netApr)}>{pct(r.netApr)}</td>
+        </>
+      ) : (
+        <td colSpan={5} className="muted">
+          insufficient data: {r.reason}
+        </td>
+      )}
+    </tr>
+  );
+  const mo = ry?.marketVsOff;
+  return (
+    <section className="card model" style={{ marginTop: 16 }}>
+      <h3>
+        <Model /> Net yield by regime: US market hours vs off-hours + weekend ({ry ? num2(ry.window.days, 1) : snap.inspection.lookback.days}d)
+      </h3>
+      {ry ? (
+        <>
+          <div className="tablewrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Regime (America/New_York, DST-aware)</th>
+                <th>Time share</th>
+                <th>σ robust (returns/offset)</th>
+                <th>Volume / day (5m candles with trades)</th>
+                <th>Fee APR</th>
+                <th>LVR drag</th>
+                <th>Net APR</th>
+              </tr>
+            </thead>
+            <tbody>{ry.rows.map(row)}</tbody>
+          </table>
+          </div>
+          {mo ? (
+            <div className="note small">
+              Net APR in market hours differs from off-hours + weekend by <b className={cls(mo.deltaNetAprPp)}>{mo.deltaNetAprPp >= 0 ? "+" : ""}{mo.deltaNetAprPp.toFixed(1)} percentage points</b> (σ {mo.deltaSigmaPct >= 0 ? "+" : ""}{mo.deltaSigmaPct.toFixed(0)}%, volume per day {Number.isFinite(mo.deltaVolumePct) ? `${mo.deltaVolumePct >= 0 ? "+" : ""}${mo.deltaVolumePct.toFixed(0)}%` : "n/a"}). Same range, same active L and fee tier in every row; only σ and volume are taken from each regime's own data.
+            </div>
+          ) : (
+            <div className="note small">Insufficient data to compare market hours with off-hours + weekend (see the rows above for the sample counts).</div>
+          )}
+        </>
+      ) : (
+        <p className="muted">insufficient data: no candles in the lookback window.</p>
+      )}
+      {div && (
+        <table style={{ marginTop: 12 }}>
+          <thead>
+            <tr>
+              <th>
+                Divergence by regime <Measured />
+              </th>
+              <th>Mean |divergence|</th>
+              <th>p95 |divergence|</th>
+              <th>Samples (5m candles vs nearest hourly reference point)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Object.keys(divNames).map((k) => {
+              const d = div[k];
+              const ok = d && d.n >= 12;
+              return (
+                <tr key={k}>
+                  <td>{divNames[k]}</td>
+                  <td>{ok ? `${num2(d.meanAbsBps, 1)} bps` : "n/a"}</td>
+                  <td>{ok ? `${num2(d.p95AbsBps, 1)} bps` : "n/a"}</td>
+                  <td>{d?.n ?? 0}{ok ? "" : " (need ≥ 12)"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <p className="muted small">
+        Regimes come from timestamps only; exchange holidays are not modeled and fall into the weekday regimes. Volume is quote-token volume from the pool's 5m OHLCV (currency=token) divided by the calendar time of the regime. The headline net yield elsewhere uses 24h volume; here every row uses the {ry ? num2(ry.window.days, 1) : 7}-day average, including the "All hours" row, so rows are comparable. Rates are annualized while in range during that regime.
+      </p>
     </section>
   );
 }
@@ -320,7 +517,7 @@ function Planner(props: { snap: Snapshot; lo: string; hi: string; setLo: (s: str
               <th>Fee APR</th>
               <th>LVR drag</th>
               <th>Net</th>
-              <th>Out-of-range time</th>
+              <th>Out-of-range time (simulated)</th>
             </tr>
           </thead>
           <tbody>
@@ -340,7 +537,16 @@ function Planner(props: { snap: Snapshot; lo: string; hi: string; setLo: (s: str
           </tbody>
         </table>
       )}
-      <p className="muted small">Out of range the position holds 100% of one asset and earns 0 fees and 0 LVR. All figures are model estimates under the assumptions in the Formula &amp; Inputs drawer.</p>
+      <div className="note small">
+        Range width scales both fee APR and LVR drag by the same factor, so it changes the size of the net yield, not its sign. What changes the sign: pool/fee tier, volume, sigma, regime.
+        {Number.isFinite(snap.model.yield.volumeCoverage) && (
+          <>
+            {" "}
+            Here fee APR ÷ LVR drag = {mult(snap.model.yield.volumeCoverage)} for every range width (σ {pctOrInsufficient(snap.model.sigma, 0)}, 24h volume {usd(snap.measured.volume24hUsd)}).
+          </>
+        )}
+      </div>
+      <p className="muted small">Out of range the position holds 100% of one asset and earns 0 fees and 0 LVR. The planner horizon ({props.horizon}d) feeds both the simulated and the replayed out-of-range figures above. All figures are model estimates under the assumptions in the Formula &amp; Inputs drawer.</p>
     </section>
   );
 }
