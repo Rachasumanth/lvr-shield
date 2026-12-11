@@ -240,7 +240,7 @@ export default function PoolView({ address }: { address: string }) {
             <div>
               <code>{ins.Lactive_raw}</code>
             </div>
-            <div>Active L at the current tick, L_now (real units; shown, never used for fees)</div>
+            <div>Active L at the current tick, L_now (real units; shown; the headline fee uses L_eff, and only sibling and regime rows with too little data fall back to it, marked †)</div>
             <div>{sci(ins.Lactive_real)}</div>
             <div>Effective L, L_eff (real units; used for fees)</div>
             <div>{md.liquidity.status === "ok" ? sci(ins.Lfee_real) : "insufficient liquidity data"}</div>

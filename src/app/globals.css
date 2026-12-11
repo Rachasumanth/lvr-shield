@@ -80,3 +80,40 @@ tr.dq-bad { background:rgba(248,113,113,.045); }
 .dqcard .kv div:nth-child(even) { text-align:right; }
 .dqrow { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; align-items:baseline; margin:6px 0; }
 .sizetable td, .sizetable th { padding:6px 10px; }
+
+/* Phone layout: the 15-column board becomes one card per pool, Net yield first. */
+.tabs { flex-wrap: wrap; row-gap: 8px; }
+@media (max-width: 640px) {
+  main { padding-left: 12px; padding-right: 12px; }
+  .tabs label { margin-left: 0 !important; width: 100%; }
+  .tabs select { width: 100%; max-width: 100%; }
+  .tablewrap { overflow-x: visible; }
+  .tablewrap table.board, .tablewrap table.board tbody { display: block; }
+  .tablewrap table.board thead { display: none; }
+  .tablewrap table.board tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; padding: 12px; margin: 0 0 12px; border: 1px solid var(--line, #2a3342); border-radius: 10px; }
+  .tablewrap table.board tr.dq-bad { border-left: 3px solid #e5484d; }
+  .tablewrap table.board td { display: block; padding: 0; border: 0; text-align: left; min-width: 0; overflow-wrap: anywhere; }
+  .tablewrap table.board td::before { content: attr(data-label); display: block; font-size: 11px; opacity: 0.65; margin-bottom: 1px; }
+  .tablewrap table.board td[data-key="pool"], .tablewrap table.board td[data-key="net"] { grid-column: 1 / -1; }
+  .tablewrap table.board td[data-key="pool"] { order: -2; font-size: 16px; }
+  .tablewrap table.board td[data-key="pool"]::before { display: none; }
+  .tablewrap table.board td[data-key="net"] { order: -1; font-size: 20px; font-weight: 600; }
+  .tablewrap table.board td.sepm, .tablewrap table.board td.sepx { border: 0; }
+}
+
+/* Phone and tablet: grid tracks must be allowed to shrink below their content, and wide tables scroll inside themselves. */
+.card, .grid2 > *, .sidebyside > * { min-width: 0; }
+pre { overflow-x: auto; max-width: 100%; }
+@media (max-width: 900px) {
+  .grid2, .sidebyside { grid-template-columns: minmax(0, 1fr); }
+  main table:not(.board) { display: block; overflow-x: auto; max-width: 100%; }
+}
+.kv { grid-template-columns: minmax(0, 1fr) auto; }
+.kv div { min-width: 0; }
+.kv div:nth-child(even) { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .kv { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .kv div:nth-child(odd) { font-size: 12px; margin-top: 8px; }
+  .kv div:nth-child(even) { text-align: left !important; }
+  .kv .full { margin-top: 6px; }
+}

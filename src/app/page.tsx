@@ -1,4 +1,5 @@
 "use client";
+import MyPositions from "@/components/MyPositions";
 import { useEffect, useState } from "react";
 import { useCallback } from "react";
 import type { SizedPool } from "@/lib/boardData";
@@ -131,7 +132,7 @@ export default function Home() {
       {data && (
         <>
           <div className="tablewrap">
-          <table>
+          <table className="board">
             <thead>
               <tr className="groups">
                 <th />
@@ -167,43 +168,43 @@ export default function Home() {
                 const cov = z.volumeCoverage;
                 return (
                   <tr key={p.address} className={p.dataQuality?.worst === "bad" ? "dq-bad" : ""} data-dq={p.dataQuality?.worst ?? "ok"}>
-                    <td>
+                    <td data-label="Pool" data-key="pool">
                       <a href={`/pool/${p.address}`}>{p.name}</a> {p.category === "tokenized-stock" && <span className="pill">stock</span>}
                       <DataQualityBadges dq={p.dataQuality} />
                     </td>
-                    <td className="sepm">{usd(p.measured.tvlUsd)}</td>
-                    <td>{usd(p.measured.volume24hUsd)}</td>
-                    <td title={feeTip(p.model.fee)}>
+                    <td data-label="TVL" className="sepm">{usd(p.measured.tvlUsd)}</td>
+                    <td data-label="24h volume">{usd(p.measured.volume24hUsd)}</td>
+                    <td data-label="Base fee" title={feeTip(p.model.fee)}>
                       {pct0(p.measured.feeTierPct)} {p.model.fee.adaptive && <span className="pill adaptive" title="Orca adaptive-fee pool: this is the base fee only">adaptive</span>}
                     </td>
-                    <td title={divergenceTip(p.measured.divergence24h)}>{divergenceCell(p.measured.divergence24h)}</td>
-                    <td className="sepx" title={si.flagged ? `Robust σ differs from the CoinGecko reference-series σ (${pctOrInsufficient(si.reference, 0)}) by ${si.robustVsReferencePct?.toFixed(0)}%` : `Reference-series σ ${pctOrInsufficient(si.reference, 0)}; naive 5m σ ${pctOrInsufficient(si.naive5m, 0)} (noisy)`}>
+                    <td data-label="Divergence 24h" title={divergenceTip(p.measured.divergence24h)}>{divergenceCell(p.measured.divergence24h)}</td>
+                    <td data-label="σ robust" className="sepx" title={si.flagged ? `Robust σ differs from the CoinGecko reference-series σ (${pctOrInsufficient(si.reference, 0)}) by ${si.robustVsReferencePct?.toFixed(0)}%` : `Reference-series σ ${pctOrInsufficient(si.reference, 0)}; naive 5m σ ${pctOrInsufficient(si.naive5m, 0)} (noisy)`}>
                       {pctOrInsufficient(p.model.sigma, 0)} {si.flagged && <span className="warnmark">⚠</span>}
                     </td>
-                    <td title={feeTip(p.model.fee)}>
+                    <td data-label="Fee used (f_eff)" title={feeTip(p.model.fee)}>
                       {feeBp(p.model.fee.effectiveFeeRate)}
                       {p.model.fee.adaptive && <span className="muted small"> ({p.model.fee.multiplier.toFixed(2)}×)</span>}
                       {p.model.fee.lowerBound && <span className="warnmark" aria-label="lower bound"> †</span>}
                       {p.model.fee.clamp && <span className="warnmark" aria-label="clamped"> ⚑</span>}
                     </td>
-                    <td title={liqTip(p.model.liquidity) + " " + feeTip(p.model.fee)}>
+                    <td data-label="Fee APR" title={liqTip(p.model.liquidity) + " " + feeTip(p.model.fee)}>
                       {p.model.liquidity.status === "ok" ? <>{p.model.fee.lowerBound ? "≥ " : ""}{pct(z.feeApr)}</> : <span className="muted small">insufficient liquidity data</span>}
                       {p.model.liquidity.flagged && <span className="warnmark liqflag" aria-label="one-tick liquidity unstable"> ⚠L</span>}
                     </td>
-                    <td title={Number.isFinite(z.dilution) ? `A ${usd(z.depositUsd)} deposit adds liquidity ell = ${z.ell.toExponential(2)} to the pool's L_eff ${p.model.liquidity.status === "ok" ? p.model.liquidity.Leff.toExponential(2) : "n/a"}: it earns ${pct(z.feeShare, 2)} of the in-range fees, so fee APR is ${pct(z.dilution, 0)} of the infinitesimal-position figure (${pct(p.model.yield.feeApr)}; net ${pct(p.model.yield.netApr)}).${z.tvlNote ? ` ${z.tvlNote} (${usd(z.depositUsd)} of ${usd(p.measured.tvlUsd)} TVL).` : ""}` : "n/a: no effective-liquidity estimate"}>
+                    <td data-label="Dilution" title={Number.isFinite(z.dilution) ? `A ${usd(z.depositUsd)} deposit adds liquidity ell = ${z.ell.toExponential(2)} to the pool's L_eff ${p.model.liquidity.status === "ok" ? p.model.liquidity.Leff.toExponential(2) : "n/a"}: it earns ${pct(z.feeShare, 2)} of the in-range fees, so fee APR is ${pct(z.dilution, 0)} of the infinitesimal-position figure (${pct(p.model.yield.feeApr)}; net ${pct(p.model.yield.netApr)}).${z.tvlNote ? ` ${z.tvlNote} (${usd(z.depositUsd)} of ${usd(p.measured.tvlUsd)} TVL).` : ""}` : "n/a: no effective-liquidity estimate"}>
                       {Number.isFinite(z.dilution) ? `×${z.dilution.toFixed(2)}` : "n/a"}
                       {z.tvlFlag && <span className="dilflag" title={z.tvlNote ?? undefined} aria-label={z.tvlNote ?? "deposit is more than 10% of TVL"}> ⚑ {(z.depositShareOfTvl * 100).toFixed(0)}% of TVL</span>}
                     </td>
-                    <td>{pct(p.model.yield.lvrDrag)}</td>
-                    <td className={cls(z.netApr)} title={`Infinitesimal position: ${pct(p.model.yield.netApr)}`}>{p.model.fee.lowerBound && Number.isFinite(z.netApr) ? "≥ " : ""}{pct(z.netApr)}</td>
-                    <td>{usd(z.breakevenVolumeUsdPerDay)}{p.model.fee.lowerBound && <span className="warnmark"> †</span>}</td>
-                    <td className={Number.isFinite(cov) ? (cov >= 1 ? "pos" : "neg") : ""}>{p.model.fee.lowerBound && Number.isFinite(cov) ? "≥ " : ""}{mult(cov)}</td>
-                    <td title={feeCheckTip(p.feeCheck)}>
+                    <td data-label="LVR drag">{pct(p.model.yield.lvrDrag)}</td>
+                    <td data-label="Net yield" data-key="net" className={cls(z.netApr)} title={`Infinitesimal position: ${pct(p.model.yield.netApr)}`}>{p.model.fee.lowerBound && Number.isFinite(z.netApr) ? "≥ " : ""}{pct(z.netApr)}</td>
+                    <td data-label="Breakeven volume / day">{usd(z.breakevenVolumeUsdPerDay)}{p.model.fee.lowerBound && <span className="warnmark"> †</span>}</td>
+                    <td data-label="Volume coverage" className={Number.isFinite(cov) ? (cov >= 1 ? "pos" : "neg") : ""}>{p.model.fee.lowerBound && Number.isFinite(cov) ? "≥ " : ""}{mult(cov)}</td>
+                    <td data-label="Fee check" title={feeCheckTip(p.feeCheck)}>
                       {feeRatioCell(p.feeCheck)}
                       {p.feeCheck.ratio != null && p.feeCheck.window && !p.feeCheck.sufficient && <span className="muted small"> short ({duration(p.feeCheck.window.lengthSec)})</span>}
                       {p.feeCheck.ratio != null && p.feeCheck.window && p.feeCheck.sufficient && <span className="muted small"> ({duration(p.feeCheck.window.lengthSec)})</span>}
                     </td>
-                    <td>{pct(p.model.downtime.simulatedOutOfRange, 0)}</td>
+                    <td data-label="Out-of-range (simulated)">{pct(p.model.downtime.simulatedOutOfRange, 0)}</td>
                   </tr>
                 );
               })}
@@ -217,6 +218,7 @@ export default function Home() {
           {data.errors.length > 0 && <div className="warn small">Some pools failed to load and are hidden: {data.errors.map((e) => e.name).join(", ")}</div>}
         </>
       )}
+      <MyPositions />
     </>
   );
 }
