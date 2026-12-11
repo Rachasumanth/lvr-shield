@@ -472,6 +472,16 @@ function RegimeCard({ snap }: { snap: Snapshot }) {
             <tbody>{ry.rows.map(row)}</tbody>
           </table>
           </div>
+          {(() => {
+            const allRow = ry.rows.find((r) => r.key === "all" && r.status === "ok");
+            const head = snap.model.yield.netApr;
+            if (!allRow || !Number.isFinite(head) || !Number.isFinite(allRow.netApr) || Math.sign(head) === Math.sign(allRow.netApr)) return null;
+            return (
+              <div className="warn small" data-testid="regime-sign-notice">
+                <b>Headline and table disagree in sign.</b> The headline net yield ({pct(head)}) uses the latest 24h volume ({usd(snap.measured.volume24hUsd)}). The "All hours" row ({pct(allRow.netApr)}) uses the {ry.window.days.toFixed(0)}-day average volume ({usd(allRow.volumeUsdPerDay)} per day). This pool sits near break-even (volume coverage {mult(snap.model.yield.volumeCoverage)}), so the sign depends on which volume window you assume. Treat the sign as undetermined, not as a signal.
+              </div>
+            );
+          })()}
           {mo ? (
             <div className="note small">
               Net APR in market hours differs from off-hours + weekend by <b className={cls(mo.deltaNetAprPp)}>{mo.deltaNetAprPp >= 0 ? "+" : ""}{mo.deltaNetAprPp.toFixed(1)} percentage points</b> (σ {mo.deltaSigmaPct >= 0 ? "+" : ""}{mo.deltaSigmaPct.toFixed(0)}%, volume per day {Number.isFinite(mo.deltaVolumePct) ? `${mo.deltaVolumePct >= 0 ? "+" : ""}${mo.deltaVolumePct.toFixed(0)}%` : "n/a"}). Same range and fee tier in every row, each row with its own effective L; only σ and volume are taken from each regime's own data.
