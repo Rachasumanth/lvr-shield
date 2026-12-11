@@ -9,7 +9,6 @@
 
 ![Pool board ranked by modeled net yield at a chosen position size, with MEASURED and MODEL ESTIMATE column groups](docs/screenshots/board.png)
 ![Pool page for one Orca Whirlpool: measured data, model output, fee check, volatility estimators and out-of-range time](docs/screenshots/pool.png)
-![Tokenized-stock regime table: net yield in US market hours, open/close transitions and off-hours](docs/screenshots/regime.png)
 ![Transaction staging: decoded instructions, simulation logs and the guarded sign-and-send button](docs/screenshots/staging.png)
 ![My positions](docs/screenshots/positions.png)
 

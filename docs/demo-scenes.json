@@ -21,7 +21,7 @@
      "wait": 800
     }
    ],
-   "minSeconds": 12
+   "minSeconds": 14
   },
   {
    "narration": "The board ranks fifteen Orca pools by net yield at a deposit size you choose. Every column is labelled measured or model estimate. Pools with data quality problems are ranked last, never hidden.",
@@ -39,18 +39,18 @@
      ]
     },
     {
-     "wait": 2500
-    },
-    {
-     "unzoom": 1
+     "wait": 5000
     }
    ],
-   "minSeconds": 11,
+   "minSeconds": 14,
    "goto": "https://lvr-shield.100-49-174-38.sslip.io/"
   },
   {
    "narration": "Change the deposit to fifty thousand dollars and the ranking changes. A small pool cannot take a large deposit without diluting its own fees, so pools that look best for a thousand dollars drop down the list.",
    "actions": [
+    {
+     "unzoom": 1
+    },
     {
      "select": [
       "select[aria-label='Position size in USD']",
@@ -67,8 +67,14 @@
      ]
     },
     {
-     "wait": 3500
-    },
+     "wait": 7000
+    }
+   ],
+   "minSeconds": 15
+  },
+  {
+   "narration": "To check the model against the chain, the pool page compares the fee growth recorded on chain with the fee our model predicts for the same window. On a static pool, a ratio near one means the liquidity reconstruction holds. Short windows are labelled as short.",
+   "actions": [
     {
      "unzoom": 1
     },
@@ -77,13 +83,10 @@
       "select[aria-label='Position size in USD']",
       "5000"
      ]
-    }
-   ],
-   "minSeconds": 12
-  },
-  {
-   "narration": "To check the model against the chain, the pool page compares the fee growth recorded on chain with the fee our model predicts for the same window. On a static pool, a ratio near one means the liquidity reconstruction holds. Short windows are labelled as short.",
-   "actions": [
+    },
+    {
+     "wait": 800
+    },
     {
      "click": "a:has-text('SOL / USDC')"
     },
@@ -94,26 +97,23 @@
      "scrollTo": "[data-testid=fee-check]"
     },
     {
-     "wait": 1200
-    },
-    {
      "zoom": [
       "[data-testid=fee-check]",
       1.1
      ]
     },
     {
-     "wait": 5500
-    },
-    {
-     "unzoom": 1
+     "wait": 8000
     }
    ],
-   "minSeconds": 15
+   "minSeconds": 17
   },
   {
    "narration": "Tokenized stock pools on Orca use adaptive fees. The fee stored in the pool account is only the base fee. The model uses the effective fee, and the page shows what the net yield would be with the base fee alone, so you can see how much the correction matters.",
    "actions": [
+    {
+     "unzoom": 1
+    },
     {
      "click": "a.brand"
     },
@@ -133,26 +133,23 @@
      "scrollTo": "text=Projected net yield"
     },
     {
-     "wait": 1200
-    },
-    {
      "zoom": [
       "text=Projected net yield",
-      1.15
+      1.12
      ]
     },
     {
-     "wait": 5500
-    },
-    {
-     "unzoom": 1
+     "wait": 8000
     }
    ],
-   "minSeconds": 15
+   "minSeconds": 17
   },
   {
    "narration": "Every input is auditable. The volatility estimator is named and cross-checked against the CoinGecko reference series, and the noisy five minute figure is shown only for transparency.",
    "actions": [
+    {
+     "unzoom": 1
+    },
     {
      "click": "summary:has-text('Formula')"
     },
@@ -163,14 +160,17 @@
      "scrollTo": "text=Naive 5m"
     },
     {
-     "wait": 4500
+     "wait": 6000
     }
    ],
-   "minSeconds": 11
+   "minSeconds": 13
   },
   {
    "narration": "The same pair is a different bet in a different fee tier. Siblings are found by deriving the Whirlpool addresses on chain, and pools CoinGecko does not index are shown without an invented volume.",
    "actions": [
+    {
+     "unzoom": 1
+    },
     {
      "click": "a.brand"
     },
@@ -190,14 +190,17 @@
      "scrollTo": "text=Same pair, other pools"
     },
     {
-     "wait": 6000
+     "wait": 7000
     }
    ],
-   "minSeconds": 12
+   "minSeconds": 14
   },
   {
-   "narration": "Connect a wallet and the app lists its Orca positions with state, fees and modeled yield. Stage close builds the real transaction and simulates it on mainnet with the wallet as fee payer. In this recording a test wallet that holds real positions stands in for a browser extension, so it cannot sign, and nothing is sent.",
+   "narration": "Connect a wallet and the app lists its Orca positions with state, fees and modeled yield. Stage close builds the real transaction and simulates it on mainnet with the wallet as fee payer. In this recording a test wallet that holds real positions stands in for a browser extension. It cannot sign, the send button is never clicked, and nothing is sent.",
    "actions": [
+    {
+     "unzoom": 1
+    },
     {
      "click": "a.brand"
     },
@@ -208,7 +211,7 @@
      "scrollTo": "[data-testid=my-positions]"
     },
     {
-     "wait": 2500
+     "wait": 3500
     },
     {
      "click": "[data-testid=position-row]:has-text('JUP / SOL') [data-testid=stage-close], [data-testid=position-card]:has-text('JUP / SOL') [data-testid=stage-close]"
@@ -220,14 +223,17 @@
      "scrollTo": "[data-testid=close-flow]"
     },
     {
-     "wait": 5000
+     "wait": 6000
     }
    ],
-   "minSeconds": 20
+   "minSeconds": 24
   },
   {
    "narration": "LVR Shield. The numbers are sourced, the model is auditable, and the risk is visible. Powered by CoinGecko.",
    "actions": [
+    {
+     "unzoom": 1
+    },
     {
      "click": "a.brand"
     },
@@ -235,10 +241,10 @@
      "waitFor": "table.board tbody tr"
     },
     {
-     "wait": 2500
+     "wait": 3000
     }
    ],
-   "minSeconds": 7
+   "minSeconds": 8
   }
  ]
 }
