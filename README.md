@@ -4,7 +4,7 @@
 
 * Live app: https://lvr-shield.100-49-174-38.sslip.io
 * Repository: https://github.com/Rachasumanth/lvr-shield
-* Demo video (up to 3 minutes): `<DEMO_VIDEO_URL>`
+* Demo video (up to 3 minutes): https://youtu.be/p51A4_QfRWI
 * Built for the Long Tail hackathon, Trading & Financial Markets track (CoinGecko API + Solana).
 
 ![Pool board ranked by modeled net yield at a chosen position size, with MEASURED and MODEL ESTIMATE column groups](docs/screenshots/board.png)

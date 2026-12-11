@@ -21,7 +21,7 @@ The README has setup steps, `.env.example`, the CoinGecko and Solana sections, s
 
 ### Demo video (up to 3 minutes)
 
-> `<DEMO_VIDEO_URL>`
+> https://youtu.be/p51A4_QfRWI
 
 ### Project name and one-line pitch
 
@@ -37,7 +37,7 @@ The README has setup steps, `.env.example`, the CoinGecko and Solana sections, s
 
 ### Team members' X handles
 
-> `<X_HANDLE>`
+> @Sumanth_bro (https://x.com/Sumanth_bro)
 
 ### Any feedback on building with Coingecko API?
 
