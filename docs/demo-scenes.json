@@ -3,79 +3,119 @@
   "width": 1280,
   "height": 800
  },
- "voice": "Matthew",
- "engine": "generative",
+ "voice": "eric",
  "colorScheme": "dark",
- "warmup": [
-  "https://lvr-shield.100-49-174-38.sslip.io/api/pools",
-  "https://lvr-shield.100-49-174-38.sslip.io/api/positions?owner=3st6tZR4gsThWhfvJ15CMVbJ86Su96FzjNMpzzYCmvEv"
- ],
- "scenes": [
+ "captions": true,
+ "fixtures": [
   {
-   "narration": "On Orca, SOL slash USDC shows liquidity providers a fee APR of 142 percent. After loss versus rebalancing, our model puts the net yield at minus 236 percent. LVR Shield is a risk board for Orca liquidity providers, built on CoinGecko data and live Solana state.",
-   "actions": [
-    {
-     "html": "<html><body style=\"margin:0;background:#0b1220;color:#e6edf7;font-family:Inter,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center\">\n<div><div style=\"font-size:26px;opacity:.7;letter-spacing:.08em\">LVR SHIELD</div>\n<div style=\"font-size:64px;font-weight:700;margin:18px 0\">SOL / USDC on Orca</div>\n<div style=\"font-size:44px\">Advertised fee APR <b style=\"color:#2dd4bf\">142%</b></div>\n<div style=\"font-size:44px;margin-top:8px\">Net of loss versus rebalancing <b style=\"color:#f87171\">minus 236%</b></div>\n<div style=\"font-size:24px;opacity:.75;margin-top:34px\">A risk board for Orca liquidity providers deciding where to put capital</div>\n<div style=\"font-size:18px;opacity:.55;margin-top:14px\">Powered by CoinGecko \u00b7 model estimate at a $5K deposit \u00b7 live data</div></div></body></html>"
-    },
-    {
-     "wait": 800
-    }
-   ],
-   "minSeconds": 14
+   "match": "/api/pools\\?size=5000$",
+   "file": "docs/snapshots/board-5000.json"
   },
   {
-   "narration": "The board ranks fifteen Orca pools by net yield at a deposit size you choose. Every column is labelled measured or model estimate. Pools with data quality problems are ranked last, never hidden.",
+   "match": "/api/pools\\?size=50000$",
+   "file": "docs/snapshots/board-50000.json"
+  },
+  {
+   "match": "/api/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE(\\?.*)?$",
+   "file": "docs/snapshots/pool-sol.json"
+  },
+  {
+   "match": "/api/pools/6R4r93V5fcMzc13CL2enEepDSYcr4Qx3ptZBDwudTXCo(\\?.*)?$",
+   "file": "docs/snapshots/pool-nvda.json"
+  },
+  {
+   "match": "/api/positions\\?owner=3st6tZR4gsThWhfvJ15CMVbJ86Su96FzjNMpzzYCmvEv",
+   "file": "docs/snapshots/positions.json"
+  }
+ ],
+ "warmup": [],
+ "scenes": [
+  {
+   "narration": "One pool on Orca advertises a one hundred twenty two percent fee A P R. After loss versus rebalancing, our model puts a five thousand dollar deposit at minus two hundred fifty three percent.",
+   "caption": "One pool on Orca advertises a 122% fee APR. After loss versus rebalancing, our model puts a $5,000 deposit at minus 253%.",
    "actions": [
+    {
+     "html": "<html><body style=\"margin:0;background:#0b1220;color:#e6edf7;font-family:Inter,DejaVu Sans,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center\">\n<div><div style=\"font-size:24px;opacity:.65;letter-spacing:.1em\">LVR SHIELD \u00b7 ORCA WHIRLPOOLS</div>\n<div style=\"font-size:54px;font-weight:700;margin:16px 0 26px\">SOL / USDC, $5,000 deposit</div>\n<div style=\"font-size:50px\">Advertised fee APR <b style=\"color:#2dd4bf;font-size:84px\">122%</b></div><div style=\"font-size:50px;margin-top:6px\">Net of loss versus rebalancing <b style=\"color:#f87171;font-size:84px\">\u2212253%</b></div>\n<div style=\"font-size:22px;opacity:.7;margin-top:30px\">Model estimate \u00b7 Snapshot of the live site, 2026-12-11 13:50 UTC</div></div></body></html>"
+    },
+    {
+     "wait": 500
+    }
+   ],
+   "minSeconds": 11
+  },
+  {
+   "narration": "Headline A P R counts the fees you earn. It does not count what arbitrageurs take back whenever the pool price lags the market. That cost is called L V R. On the day we measured, nine of fifteen pools were net negative at a five thousand dollar deposit.",
+   "caption": "Headline APR counts the fees you earn. It does not count what arbitrageurs take back whenever the pool price lags the market. That cost is called LVR. On the day we measured, 9 of 15 pools were net negative at a $5,000 deposit.",
+   "actions": [
+    {
+     "goto": "https://lvr-shield.100-49-174-38.sslip.io/"
+    },
     {
      "waitFor": "table.board tbody tr"
     },
     {
-     "wait": 1500
+     "tag": "Snapshot of the live site, 2026-12-11 13:50 UTC"
     },
     {
+     "at": 1.5,
      "zoom": [
       "table.board",
-      1.15
+      1.12
      ]
     },
     {
-     "wait": 5000
+     "at": 10.5,
+     "callout": "9 of 15 pools net negative at a $5,000 deposit"
     }
    ],
-   "minSeconds": 14,
-   "goto": "https://lvr-shield.100-49-174-38.sslip.io/"
+   "minSeconds": 17
   },
   {
-   "narration": "Change the deposit to fifty thousand dollars and the ranking changes. A small pool cannot take a large deposit without diluting its own fees, so pools that look best for a thousand dollars drop down the list.",
+   "narration": "L V R Shield ranks each pool by what is left after that cost, for the deposit you choose. Move the deposit to fifty thousand dollars and the leaders fall. T S L A x goes from plus two hundred four percent to minus eighty four. A small pool cannot absorb a big deposit.",
+   "caption": "LVR Shield ranks each pool by what is left after that cost, for the deposit you choose. Move the deposit to $50,000 and the leaders fall. TSLAx goes from +204% to -84%. A small pool cannot absorb a big deposit.",
    "actions": [
     {
+     "clear": 1,
      "unzoom": 1
     },
     {
+     "tag": "Snapshot of the live site, 2026-12-11 13:50 UTC"
+    },
+    {
+     "glow": "tr:has-text('TSLAx / USDC')"
+    },
+    {
+     "callout": "TSLAx at $5,000: +204%"
+    },
+    {
+     "at": 8.0,
      "select": [
       "select[aria-label='Position size in USD']",
       "50000"
      ]
     },
     {
-     "wait": 2500
+     "at": 9.2,
+     "clear": 1
     },
     {
-     "zoom": [
-      "table.board",
-      1.15
-     ]
+     "tag": "Snapshot of the live site, 2026-12-11 13:50 UTC"
     },
     {
-     "wait": 7000
+     "glow": "tr:has-text('TSLAx / USDC')"
+    },
+    {
+     "callout": "TSLAx at $50,000: -84%"
     }
    ],
-   "minSeconds": 15
+   "minSeconds": 19
   },
   {
-   "narration": "To check the model against the chain, the pool page compares the fee growth recorded on chain with the fee our model predicts for the same window. On a static pool, a ratio near one means the liquidity reconstruction holds. Short windows are labelled as short.",
+   "narration": "Stock pools charge an adaptive fee, and the pool account only shows the base fee. On N V D A x, the base fee alone gives minus seventy three percent for a very small position. With the fee the pool really charges, the same position earns plus nineteen.",
+   "caption": "Stock pools charge an adaptive fee, and the pool account only shows the base fee. On NVDAx, the base fee alone gives -73% for a very small position. With the fee the pool really charges, the same position earns +19%.",
    "actions": [
     {
+     "clear": 1,
      "unzoom": 1
     },
     {
@@ -85,42 +125,7 @@
      ]
     },
     {
-     "wait": 800
-    },
-    {
-     "click": "a:has-text('SOL / USDC')"
-    },
-    {
-     "waitFor": "[data-testid=fee-check]"
-    },
-    {
-     "scrollTo": "[data-testid=fee-check]"
-    },
-    {
-     "zoom": [
-      "[data-testid=fee-check]",
-      1.1
-     ]
-    },
-    {
-     "wait": 8000
-    }
-   ],
-   "minSeconds": 17
-  },
-  {
-   "narration": "Tokenized stock pools on Orca use adaptive fees. The fee stored in the pool account is only the base fee. The model uses the effective fee, and the page shows what the net yield would be with the base fee alone, so you can see how much the correction matters.",
-   "actions": [
-    {
-     "unzoom": 1
-    },
-    {
-     "click": "a.brand"
-    },
-    {
-     "waitFor": "table.board tbody tr"
-    },
-    {
+     "at": 0.6,
      "click": "button:has-text('Tokenized stocks')"
     },
     {
@@ -130,45 +135,62 @@
      "waitFor": "text=Projected net yield"
     },
     {
-     "scrollTo": "text=Projected net yield"
+     "tag": "Snapshot of the live site, 2026-12-11 13:50 UTC"
     },
     {
+     "settle": "text=Projected net yield"
+    },
+    {
+     "at": 3.0,
      "zoom": [
       "text=Projected net yield",
       1.12
      ]
     },
     {
-     "wait": 8000
+     "glow": "text=base fee only"
+    },
+    {
+     "callout": "NVDAx, very small position: base fee only -73%  \u00b7  effective fee +19%   (at a $5,000 deposit: -13%)"
     }
    ],
    "minSeconds": 17
   },
   {
-   "narration": "Every input is auditable. The volatility estimator is named and cross-checked against the CoinGecko reference series, and the noisy five minute figure is shown only for transparency.",
+   "narration": "Every input is in the open: the volatility estimator, the liquidity, the fee, and the raw CoinGecko fields behind them.",
+   "caption": "Every input is in the open: the volatility estimator, the liquidity, the fee, and the raw CoinGecko fields behind them.",
    "actions": [
     {
+     "clear": 1,
      "unzoom": 1
     },
     {
      "click": "summary:has-text('Formula')"
     },
     {
-     "wait": 900
+     "wait": 700
     },
     {
      "scrollTo": "text=Naive 5m"
     },
     {
-     "wait": 6000
+     "zoom": [
+      "text=Naive 5m",
+      1.1
+     ]
+    },
+    {
+     "glow": "text=Robust 30m (used)"
     }
    ],
-   "minSeconds": 13
+   "minSeconds": 9
   },
   {
-   "narration": "The same pair is a different bet in a different fee tier. Siblings are found by deriving the Whirlpool addresses on chain, and pools CoinGecko does not index are shown without an invented volume.",
+   "narration": "Is the model right? The chain records the fees it actually paid. Over the last two and a half hours, measured fees were within one percent of the model. The window is short, and the page says so.",
+   "caption": "Is the model right? The chain records the fees it actually paid. Over the last two and a half hours, measured fees were within 1% of the model. The window is short, and the page says so.",
    "actions": [
     {
+     "clear": 1,
      "unzoom": 1
     },
     {
@@ -184,36 +206,55 @@
      "click": "a:has-text('SOL / USDC')"
     },
     {
-     "waitFor": "text=Same pair, other pools"
+     "waitFor": "[data-testid=fee-check]"
     },
     {
-     "scrollTo": "text=Same pair, other pools"
+     "tag": "Snapshot of the live site, 2026-12-11 13:50 UTC"
     },
     {
-     "wait": 7000
+     "settle": "[data-testid=fee-check]"
+    },
+    {
+     "at": 3.0,
+     "zoom": [
+      "[data-testid=fee-check]",
+      1.1
+     ]
+    },
+    {
+     "glow": "[data-testid=fee-check]"
+    },
+    {
+     "callout": "Measured \u00f7 modeled fee: 0.99\u00d7 over 150 min (short window)"
     }
    ],
-   "minSeconds": 14
+   "minSeconds": 15
   },
   {
-   "narration": "Connect a wallet and the app lists its Orca positions with state, fees and modeled yield. Stage close builds the real transaction and simulates it on mainnet with the wallet as fee payer. In this recording a test wallet that holds real positions stands in for a browser extension. It cannot sign, the send button is never clicked, and nothing is sent.",
+   "narration": "Connect a wallet and it lists your Orca positions. Stage close builds the real transaction and simulates it on mainnet. Here, a test wallet with real positions stands in for a browser extension. It cannot sign, and nothing is sent.",
+   "caption": "Connect a wallet and it lists your Orca positions. Stage close builds the real transaction and simulates it on mainnet. Here, a test wallet with real positions stands in for a browser extension. It cannot sign, and nothing is sent.",
    "actions": [
     {
+     "clear": 1,
      "unzoom": 1
     },
     {
-     "click": "a.brand"
+     "eval": "sessionStorage.setItem('__demoWallet','1')"
+    },
+    {
+     "goto": "https://lvr-shield.100-49-174-38.sslip.io/"
     },
     {
      "waitFor": "[data-testid=positions-summary]"
     },
     {
+     "tag": "Positions: captured response of the live API \u00b7 close simulation runs live"
+    },
+    {
      "scrollTo": "[data-testid=my-positions]"
     },
     {
-     "wait": 3500
-    },
-    {
+     "at": 5.0,
      "click": "[data-testid=position-row]:has-text('JUP / SOL') [data-testid=stage-close], [data-testid=position-card]:has-text('JUP / SOL') [data-testid=stage-close]"
     },
     {
@@ -223,28 +264,39 @@
      "scrollTo": "[data-testid=close-flow]"
     },
     {
-     "wait": 6000
+     "glow": "[data-testid=sim-result]"
+    },
+    {
+     "callout": "Simulation only \u00b7 Sign & send is never clicked in this video"
     }
    ],
-   "minSeconds": 24
+   "minSeconds": 18
   },
   {
-   "narration": "LVR Shield. The numbers are sourced, the model is auditable, and the risk is visible. Powered by CoinGecko.",
+   "narration": "The code is public on GitHub, with the method written out so you can check it.",
+   "caption": "The code is public on GitHub, with the method written out so you can check it.",
    "actions": [
     {
-     "unzoom": 1
+     "goto": "https://github.com/Rachasumanth/lvr-shield"
     },
     {
-     "click": "a.brand"
-    },
-    {
-     "waitFor": "table.board tbody tr"
-    },
-    {
-     "wait": 3000
+     "wait": 1500
     }
    ],
-   "minSeconds": 8
+   "minSeconds": 6
+  },
+  {
+   "narration": "Try it now. Numbers you can audit, risk you can see. Powered by CoinGecko.",
+   "caption": "Try it now. Numbers you can audit, risk you can see. Powered by CoinGecko.",
+   "actions": [
+    {
+     "html": "<html><body style=\"margin:0;background:#0b1220;color:#e6edf7;font-family:Inter,DejaVu Sans,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center\">\n<div><div style=\"font-size:30px;opacity:.7;letter-spacing:.1em\">LVR SHIELD</div>\n<div style=\"font-size:48px;font-weight:700;margin:22px 0 10px\">Try it now</div>\n<div style=\"font-size:40px;color:#2dd4bf\">lvr-shield.100-49-174-38.sslip.io</div>\n<div style=\"font-size:34px;margin-top:18px\">github.com/Rachasumanth/lvr-shield</div>\n<div style=\"font-size:24px;opacity:.7;margin-top:34px\">Powered by CoinGecko \u00b7 Orca Whirlpools \u00b7 Solana</div></div></body></html>"
+    },
+    {
+     "wait": 500
+    }
+   ],
+   "minSeconds": 7
   }
  ]
 }
