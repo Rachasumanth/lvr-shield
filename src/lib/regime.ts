@@ -24,3 +24,19 @@ function computeRegime(tsMs: number): Regime {
   const mins = Number(get("hour")) * 60 + Number(get("minute"));
   return mins >= 9 * 60 + 30 && mins < 16 * 60 ? "us-market-hours" : "off-hours";
 }
+
+/** Interval classes of one return: wholly inside one regime, straddling a market open/close, or crossing a weekday/weekend midnight. */
+export type IntervalRegime = Regime | "open-close-transition" | "mixed";
+
+/**
+ * Regime of the return over (aSec, bSec] (unix seconds). A price at instant t is the close of the candle ending at t, so the interval covers the half-open span
+ * [a, b): its regime at the left end is regime(a) and at the right end regime(b - 1 s). Examples (ET): 09:00 -> 09:30 is wholly off-hours (the 09:30 print is still
+ * the pre-open close), 09:30 -> 10:00 is wholly market hours, 09:05 -> 09:35 and 15:45 -> 16:15 STRADDLE the open / close and are "open-close-transition".
+ * Weekday off-hours <-> weekend (midnight Friday/Saturday) crossings are "mixed": they belong to no single regime and are not a market open or close.
+ */
+export function intervalRegime(aSec: number, bSec: number): IntervalRegime {
+  const ra = usRegime(aSec * 1000);
+  const rb = usRegime((bSec - 1) * 1000);
+  if (ra === rb) return ra;
+  return ra === "us-market-hours" || rb === "us-market-hours" ? "open-close-transition" : "mixed";
+}

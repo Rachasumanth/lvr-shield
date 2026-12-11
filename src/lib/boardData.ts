@@ -12,6 +12,8 @@ import { gstate } from "./gstate";
 import { rpcStats } from "./orca";
 import { POOLS, POOLS_GENERATED_AT } from "./pools";
 import { redact } from "./redact";
+import { dqSummary, type DqSummary } from "./dataQuality";
+import { sizedYieldOf, type SizedYield } from "./sizing";
 
 export type BoardError = { ok: false; address: string; name: string; error: string | null };
 export type BoardBody = {
@@ -148,8 +150,14 @@ export async function getBoard(): Promise<BoardBody & { refresh: BoardRefreshInf
   return { ...body, refresh: refreshInfo()! };
 }
 
-export type BoardStatus = { hasBody: boolean; lastAttemptAt: number | null; lastSuccessAt: number | null; lastError: string | null; consecutiveFailures: number; lastBuildMs: number | null; refreshes: number; poolsOk: number | null; poolsFailed: number | null };
+/** A board pool with the yield for the requested deposit size. Derived from the cached snapshot by pure math: asking for another size never rebuilds a snapshot. */
+export type SizedPool = Snapshot & { sized: SizedYield };
+export function sizeBoard<T extends { pools: Snapshot[] }>(body: T, size: number): Omit<T, "pools"> & { size: number; pools: SizedPool[] } {
+  return { ...body, size, pools: body.pools.map((p) => ({ ...p, sized: sizedYieldOf(p, size) })) };
+}
+
+export type BoardStatus = { hasBody: boolean; lastAttemptAt: number | null; lastSuccessAt: number | null; lastError: string | null; consecutiveFailures: number; lastBuildMs: number | null; refreshes: number; poolsOk: number | null; poolsFailed: number | null; dataQuality: DqSummary | null };
 export function boardStatus(): BoardStatus {
   const s = st();
-  return { hasBody: !!s.body, lastAttemptAt: s.lastAttemptAt, lastSuccessAt: s.lastSuccessAt, lastError: s.lastError, consecutiveFailures: s.consecutiveFailures, lastBuildMs: s.lastBuildMs, refreshes: s.refreshes, poolsOk: s.body?.pools.length ?? null, poolsFailed: s.body?.errors.length ?? null };
+  return { hasBody: !!s.body, lastAttemptAt: s.lastAttemptAt, lastSuccessAt: s.lastSuccessAt, lastError: s.lastError, consecutiveFailures: s.consecutiveFailures, lastBuildMs: s.lastBuildMs, refreshes: s.refreshes, poolsOk: s.body?.pools.length ?? null, poolsFailed: s.body?.errors.length ?? null, dataQuality: s.body ? dqSummary(s.body.pools) : null };
 }

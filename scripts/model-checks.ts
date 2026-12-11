@@ -3,7 +3,7 @@
 //  1. Numeric LVR (discrete definition) matches sigma^2 * L * sqrt(P) / 4 while in range.
 //  2. Composition at the range edges: 100% base below the range, 100% quote above it, value continuous at both bounds,
 //     and exactly 0 fees and 0 LVR out of range.
-//  3. Range-width invariance: fee APR / LVR drag does not depend on range width (width scales magnitude, never the sign of net yield).
+//  3. Range-width invariance for an INFINITESIMAL position: fee APR / LVR drag does not depend on range width. At finite size it does (dilution grows as the range narrows).
 //     Break-even volume sets net yield to exactly 0.
 //  4. Robust sigma beats the naive 5m sigma on a synthetic noisy series with a known true sigma.
 //  4b. Effective liquidity: coverage == fee APR / LVR drag and the break-even volume uses L_eff (not the one-tick L); harmonic-mean arithmetic.
@@ -55,7 +55,7 @@ const ratios = [0.02, 0.05, 0.1, 0.25, 0.5, 0.99].map((w) => {
   const y = yieldModel({ ...inp, Pa: 100 * (1 - w), Pb: 100 * (1 + w) });
   return { w, ratio: y.feeApr / y.lvrDrag, net: y.netApr };
 });
-check("fee APR / LVR drag identical at every range width (±2% … ±99%)", ratios.every((r) => Math.abs(r.ratio - ratios[0].ratio) < 1e-9), `ratio=${ratios[0].ratio.toFixed(6)}`);
+check("fee APR / LVR drag identical at every range width (±2% … ±99%), INFINITESIMAL position (at finite size it is not: see tests/sizing.test.ts)", ratios.every((r) => Math.abs(r.ratio - ratios[0].ratio) < 1e-9), `ratio=${ratios[0].ratio.toFixed(6)}`);
 check("sign of net yield identical at every range width", ratios.every((r) => Math.sign(r.net) === Math.sign(ratios[0].net)));
 const be = breakevenVolumeQuotePerYear(inp);
 check("net yield is 0 at the break-even volume", Math.abs(yieldModel({ ...inp, Pa: 90, Pb: 110, volumeQuotePerYear: be }).netApr) < 1e-10, `V*=${be.toExponential(4)}`);

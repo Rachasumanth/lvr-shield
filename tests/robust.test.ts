@@ -287,7 +287,7 @@ describe("regime yield table", () => {
     }
     const T = regimeYieldTable(cs, { fromSec: start, toSec: start + days * 86400 }, { P: 100, Pa: 90, Pb: 110, L: 1e5, feeRate: 0.0004, protocolFeeRate: 1300, quoteUsd: 1 });
     const get = (k: string) => T.rows.find((r) => r.key === k)!;
-    expect(T.rows.map((r) => r.key)).toEqual(["all", "us-market-hours", "off-or-weekend", "off-hours", "weekend"]);
+    expect(T.rows.map((r) => r.key)).toEqual(["all", "us-market-hours", "open-close-transition", "off-or-weekend", "off-hours", "weekend"]);
     expect(get("us-market-hours").status).toBe("ok");
     expect(get("off-or-weekend").status).toBe("ok");
     expect(get("us-market-hours").timeShare + get("off-or-weekend").timeShare).toBeCloseTo(1, 6);
@@ -308,63 +308,35 @@ describe("regime yield table", () => {
 });
 
 describe("sibling discovery validation", () => {
-  it("keeps only Orca pools of the exact pair, valid addresses, at most 5, and never offers staging for non-curated pools", async () => {
-    vi.resetModules();
-    const SOL = "So11111111111111111111111111111111111111112";
-    const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-    const OTHER = "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs";
-    const mk = (a: string, dex: string, base: string, quote: string, tvl: number) => ({
-      id: `solana_${a}`,
-      attributes: { address: a, name: "SOL / USDC", base_token_price_usd: "100", quote_token_price_usd: "1", base_token_price_quote_token: "100", reserve_in_usd: String(tvl), volume_usd: { h24: "1000000" }, price_change_percentage: { h24: "0" }, pool_created_at: "2026-01-01T00:00:00Z" },
-      relationships: { base_token: { data: { id: `solana_${base}` } }, quote_token: { data: { id: `solana_${quote}` } }, dex: { data: { id: dex } } },
-    });
-    const SELF = "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE";
-    const pools = [
-      mk(SELF, "orca", SOL, USDC, 1e7),
-      ...Array.from({ length: 7 }, (_, i) => mk(`Sib${i + 1}${"x".repeat(36)}`, "orca", USDC, SOL, 1e6 - i)),
-      mk("RaydiumPool" + "y".repeat(30), "raydium-clmm", SOL, USDC, 9e9), // wrong dex
-      mk("WrongPair" + "w".repeat(30), "orca", SOL, OTHER, 9e9), // wrong pair
-      mk("bad0address", "orca", SOL, USDC, 9e9), // invalid base58 (contains 0) / too short
-    ];
-    vi.doMock("../src/lib/coingecko", () => ({
-      getTokenPools: async (_m: string, page: number) => ({ data: page === 1 ? pools : [] }),
-      getPoolOhlcv: async () => synth({ days: 7, sigmaAt: () => 0.8, seed: 2 }),
-      getPool: async () => ({ data: pools[0] }),
-    }));
-    vi.doMock("../src/lib/orca", async (orig) => {
-      const real = await orig<typeof import("../src/lib/orca")>();
-      return {
-        ...real,
-        fetchWhirlpool: async (address: string) => ({ address, tickSpacing: 8, feeRate: 400 + address.length, protocolFeeRate: 1300, liquidityRaw: 10n ** 15n, sqrtPriceX64: BigInt(Math.round(Math.sqrt(0.1) * 2 ** 64)), tickCurrentIndex: 0, tokenMintA: SOL, tokenMintB: USDC, tokenVaultA: "", tokenVaultB: "", decimalsA: 9, decimalsB: 6, slot: 1 }),
-      };
-    });
-    // The liquidity profile needs RPC tick arrays: stub it with a profile whose L_eff is 20% above the one-tick L.
-    vi.doMock("../src/lib/liquidity", async (orig) => {
-      const real = await orig<typeof import("../src/lib/liquidity")>();
-      const orcaMock = await import("../src/lib/orca");
-      const mkLiq = async (p: { address: string }) => {
-        const wp = await orcaMock.fetchWhirlpool(p.address);
-        const Lnow = orcaMock.liquidityReal(wp.liquidityRaw, wp.decimalsA, wp.decimalsB);
-        return { address: p.address, asOf: "2026-01-01T00:00:00.000Z", slot: 1, wp, status: "ok" as const, reason: null, Lnow, Leff: Lnow * 1.2, ratio: 1.2, flagged: false, misstatementPct: 20, threshold: 0.25, window: { fromSec: 0, toSec: 1, candles: 288, candlesUsed: 288, volumeQuote: 1, volumeUsedShare: 1 }, profile: { arraysRequested: 1, arraysExisting: 1, initializedTicks: 1, coverage: { lo: 0, hi: 1 }, truncated: false, spanTicks: null, spanMinL: null, spanMaxL: null, up: null, down: null }, candlesL: [] };
-      };
-      return { ...real, loadLiquidity: mkLiq, getLiquidity: mkLiq };
-    });
-    const { buildCompare } = await import("../src/lib/compare");
-    const { POOLS } = await import("../src/lib/pools");
-    const cfg = POOLS.find((p) => p.address === SELF)!;
-    const out = await buildCompare(cfg, new Set(POOLS.map((p) => p.address)));
+  it("lists only valid same-pair Whirlpools found by PDA, ranks by 24h volume, caps at 5 with reasons, and never offers staging for non-curated pools", async () => {
+    const { mockCompare } = await import("./compare-mocks");
+    const m = await mockCompare([
+      ...[1, 2, 8, 16, 64, 128, 256].map((index, k) => ({ index, ts: index, fee: 100 * index, tvl: 1e6 - k, vol: 1_000_000 - k * 1000 })),
+      { index: 96, ts: 96, fee: 6500, tvl: 9e9, vol: 9e9, config: "other" as const }, // another whirlpoolsConfig: rejected
+      { index: 1025, ts: 64, fee: 3000, tvl: 9e9, vol: 9e9, mintB: "other" as const }, // different pair: rejected
+    ]);
+    const out = await m.run();
     expect(out.rows[0].isSelf).toBe(true);
-    expect(out.siblings).toBe(5); // 7 candidates, capped at 5
+    expect(out.siblings).toBe(5); // 7 valid siblings, capped at 5
     expect(out.rows).toHaveLength(6);
-    expect(out.rows.filter((r) => !r.isSelf).every((r) => !r.curated)).toBe(true);
-    expect(out.rows.some((r) => /Raydium|WrongPair|bad0/.test(r.address))).toBe(false);
+    expect(out.rows.filter((r) => !r.isSelf).every((r) => !r.curated && r.indexed)).toBe(true);
+    // ranked by 24h volume, highest first
+    const vols = out.rows.filter((r) => !r.isSelf).map((r) => r.volume24hUsd!);
+    expect(vols).toEqual([...vols].sort((a, b) => b - a));
+    expect(out.rows.some((r) => r.address === m.addrOf(96) || r.address === m.addrOf(1025))).toBe(false);
+    // why a sibling is not shown
+    const why = (index: number) => out.skipped.find((s) => s.address === m.addrOf(index))?.reason;
+    expect(why(96)).toMatch(/whirlpoolsConfig/);
+    expect(why(1025)).toMatch(/token mints differ/);
+    expect(out.skipped.filter((s) => /beyond the 5-row cap/.test(s.reason))).toHaveLength(2);
+    expect(out.discovery).toMatchObject({ method: "pda", configVerified: true, pdaVerified: true, found: 7, slot: 99 });
+    expect(m.calls.mga).toBe(1); // ONE getMultipleAccounts for discovery (liquidity profiles are mocked)
+    expect(m.calls.multi).toBe(1); // ONE CoinGecko pools/multi
     for (const r of out.rows) {
       expect(Number.isFinite(r.feeApr) && Number.isFinite(r.netApr) && Number.isFinite(r.lvrDrag)).toBe(true);
       expect(r.rangePct).toBeGreaterThan(9);
       expect(r.rangePct).toBeLessThan(11);
     }
-    vi.doUnmock("../src/lib/coingecko");
-    vi.doUnmock("../src/lib/orca");
-    vi.doUnmock("../src/lib/liquidity");
+    m.unmock();
   });
 });

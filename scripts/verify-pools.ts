@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 import { getPool, getPoolOhlcv, type Candle } from "../src/lib/coingecko";
 import { fetchWhirlpool } from "../src/lib/orca";
 import { referenceSeries } from "../src/lib/reference";
+import { buildSelection } from "./selection";
 import { divergenceSeries, summarizeDivergence, realizedSigma } from "../src/lib/lvr";
 
 type Cand = { address: string; category: "spl" | "tokenized-stock"; rwaId?: string };
@@ -137,8 +138,9 @@ async function verify(c: Cand) {
   };
 }
 
-// Curated launch set (12-15 pools): verified pools chosen to mix liquid / long-tail SPL pairs and tokenized stocks.
-// The remaining verified candidates stay in the report as "verified, not selected".
+// Curated launch set (15 pools), HAND-PICKED from the verified candidates: a balanced mix of SPL pairs and tokenized stocks, and a cap on the number of pools because each
+// served pool costs a fixed set of CoinGecko calls per refresh. It is not a ranking by TVL or volume. The remaining verified candidates stay in the report as
+// "verified, not selected"; the `selection` block written below states this, with the excluded pools.
 const SELECTED = new Set([
   "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE", "HktfL7iwGKT5QHjywQkcDnZXScoh811k7akrMZJkCcEF", "B5EwJVDuAauzUEEdwvbuXzbFFgEYnUqqS37TUM1c4PQA",
   "C1MgLojNLWBKADvu9BHdtgzz1oZX4dZ5zGdGcgvvW8Wz", "6a3m2EgFFKfsFuQtP4LJJXPcAe3TQYXNyHUjjZpUxYgd", "5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9",
@@ -161,7 +163,10 @@ for (const c of CANDIDATES) {
 }
 const passed = results.filter((r) => r.ok);
 for (const r of results) r.selected = r.ok && SELECTED.has(r.pool.address);
-writeFileSync("data/verification-report.json", JSON.stringify({ generatedAt: new Date().toISOString(), thresholds: { MIN_COVERAGE_5M, MAX_BAD_TICK_LOGRET, MIN_REF_POINTS, MAX_MEDIAN_ABS_DIV_BPS, MIN_TVL, MIN_VOL24 }, results }, null, 2));
-writeFileSync("data/pools.json", JSON.stringify({ generatedAt: new Date().toISOString(), pools: passed.filter((r) => SELECTED.has(r.pool.address)).map((r) => ({ ...r.pool, stats: r.stats })) }, null, 2));
+const generatedAt = new Date().toISOString();
+const thresholds = { MIN_COVERAGE_5M, MAX_BAD_TICK_LOGRET, MIN_REF_POINTS, MAX_MEDIAN_ABS_DIV_BPS, MIN_TVL, MIN_VOL24 };
+const selection = buildSelection(results, generatedAt, { MIN_TVL, MIN_VOL24 });
+writeFileSync("data/verification-report.json", JSON.stringify({ generatedAt, thresholds, selection, results }, null, 2));
+writeFileSync("data/pools.json", JSON.stringify({ generatedAt, selection, pools: passed.filter((r) => SELECTED.has(r.pool.address)).map((r) => ({ ...r.pool, stats: r.stats })) }, null, 2));
 const sel = passed.filter((r) => SELECTED.has(r.pool.address));
 console.log(`\n${passed.length} of ${CANDIDATES.length} candidates verified; ${sel.length} selected. spl=${sel.filter((r) => r.pool.category === "spl").length} stocks=${sel.filter((r) => r.pool.category === "tokenized-stock").length}`);

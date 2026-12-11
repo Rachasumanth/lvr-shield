@@ -74,3 +74,8 @@ export const feeCheckTip = (c: FeeCheckLike) => {
   if (!c.window || c.ratio == null) return c.reason ? `Fee check unavailable: ${c.reason}. Samples stored: ${c.samplesStored}.` : "Fee check unavailable.";
   return `On-chain fee growth (MEASURED) ÷ base fee × volume ÷ L_eff (MODEL) over ${duration(c.window.lengthSec)} (${c.window.samples} samples): ${c.ratio.toFixed(2)}×.${c.sufficient ? "" : ` ${c.reason ?? "Window shorter than the minimum"}: shown for information, not used for the fee.`} ≈1 on a static pool means L_eff reproduces the chain; above 1 on an adaptive pool means a higher effective fee.`;
 };
+
+/** Orca tick array: 88 ticks, `tickSpacing` apart. Start index of the array that holds `tick`, and its span in tick-index units (88 × spacing). */
+export const TICK_ARRAY_SIZE = 88;
+export const tickArraySpan = (tickSpacing: number) => TICK_ARRAY_SIZE * tickSpacing;
+export const tickArrayStart = (tick: number, tickSpacing: number) => Math.floor(tick / tickArraySpan(tickSpacing)) * tickArraySpan(tickSpacing);

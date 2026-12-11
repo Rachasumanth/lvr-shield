@@ -2,9 +2,12 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Snapshot } from "@/lib/board";
 import type { StressRow } from "@/lib/lvr";
-import { bps, divergenceCell, divergenceTip, duration, feeBp, feeCheckTip, feeTip, liqFlagText, liqTip, mult, num2, pct, pct0, pctOrInsufficient, price, sci, usd } from "@/lib/format";
+import { bps, divergenceCell, divergenceTip, duration, feeBp, feeCheckTip, feeTip, liqFlagText, liqTip, mult, num2, pct, pct0, pctOrInsufficient, price, sci, tickArraySpan, tickArrayStart, usd } from "@/lib/format";
+import { DQ } from "@/lib/dataQuality";
+import { DEFAULT_SIZE_USD, DEPOSIT_MAX_USD, DEPOSIT_MIN_USD, SIZE_OPTIONS, sizeAwareStatement, sizedYieldOf, sizeTable } from "@/lib/sizing";
 import type { RegimeYieldRow } from "@/lib/regimeYield";
 import { Measured, Model } from "./Badges";
+import DataQualityBadges from "./DataQualityBadges";
 import StagePanel from "./StagePanel";
 import FeeTierCompare from "./FeeTierCompare";
 
@@ -16,13 +19,21 @@ export default function PoolView({ address }: { address: string }) {
   const [lo, setLo] = useState("");
   const [hi, setHi] = useState("");
   const [horizon, setHorizon] = useState("7");
+  const [horizonApplied, setHorizonApplied] = useState("7"); // the horizon box is applied 0.6 s after typing stops (every distinct value is a custom, rate-limited request)
   const [busy, setBusy] = useState(false);
+  const [depositText, setDepositText] = useState(String(DEFAULT_SIZE_USD));
+  const depositNum = Number(depositText);
+  const deposit = Number.isFinite(depositNum) && depositNum >= DEPOSIT_MIN_USD && depositNum <= DEPOSIT_MAX_USD ? depositNum : DEFAULT_SIZE_USD;
+  useEffect(() => {
+    const t = setTimeout(() => setHorizonApplied(horizon), 600);
+    return () => clearTimeout(t);
+  }, [horizon]);
 
   const load = useCallback(
     async (range?: { lo: string; hi: string }) => {
       setBusy(true);
       try {
-        const qs = new URLSearchParams({ horizon });
+        const qs = new URLSearchParams({ horizon: horizonApplied });
         if (range) {
           qs.set("lo", range.lo);
           qs.set("hi", range.hi);
@@ -42,7 +53,7 @@ export default function PoolView({ address }: { address: string }) {
         setBusy(false);
       }
     },
-    [address, horizon],
+    [address, horizonApplied],
   );
 
   useEffect(() => {
@@ -56,6 +67,7 @@ export default function PoolView({ address }: { address: string }) {
   const ins = snap.inspection;
   const q = snap.quote.symbol;
   const b = snap.base.symbol;
+  const sz = sizedYieldOf(snap, deposit);
 
   return (
     <>
@@ -63,7 +75,7 @@ export default function PoolView({ address }: { address: string }) {
         <a href="/">← Board</a>
       </p>
       <h1>
-        {snap.name} {snap.category === "tokenized-stock" && <span className="pill">tokenized stock</span>}
+        {snap.name} {snap.category === "tokenized-stock" && <span className="pill">tokenized stock</span>} <DataQualityBadges dq={snap.dataQuality} />
       </h1>
       <p className="muted small">
         <code>{snap.address}</code> · Orca Whirlpool · as of {new Date(snap.asOf).toLocaleTimeString()} · on-chain slot {snap.model.liquidity.slot} · shares the board's per-pool on-chain read while that read is under 60s old (the board itself is rebuilt in the background, see its as-of time)
@@ -157,7 +169,7 @@ export default function PoolView({ address }: { address: string }) {
                 {md.fee.orca24h != null && md.fee.source !== "orca-24h" && ` · cross-check: Orca public 24h fees/volume ${feeBp(md.fee.orca24h)}`}
               </div>
             </div>
-            <div title={liqTip(md.liquidity)}>Modeled fee APR (in range, effective L{md.fee.lowerBound ? ", lower bound" : ""})</div>
+            <div title={liqTip(md.liquidity)}>Modeled fee APR, infinitesimal position (in range, effective L{md.fee.lowerBound ? ", lower bound" : ""})</div>
             <div title={liqTip(md.liquidity)}>
               {md.liquidity.status === "ok" ? <>{md.fee.lowerBound ? "≥ " : ""}{pct(md.yield.feeApr)}</> : "insufficient liquidity data"}
               {md.liquidity.flagged && <span className="warnmark liqflag"> ⚠L</span>}
@@ -166,24 +178,31 @@ export default function PoolView({ address }: { address: string }) {
             <div>
               {md.liquidity.status === "ok" ? `${sci(md.liquidity.Leff)} / ${sci(md.liquidity.Lnow)} (×${md.liquidity.ratio.toFixed(2)})` : `n/a / ${sci(md.liquidity.Lnow)}`}
             </div>
+            <div title="Fee share = ell ÷ (L_eff + ell), where ell is the liquidity your deposit adds in this range. LVR per unit of your liquidity does not depend on size.">Modeled fee APR at a {usd(sz.depositUsd)} deposit (fee share {pct(sz.feeShare, 2)}, dilution ×{Number.isFinite(sz.dilution) ? sz.dilution.toFixed(2) : "n/a"})</div>
             <div>
-              <b>Projected net yield (Fee APR − Modeled LVR)</b>
+              {md.liquidity.status === "ok" ? <>{md.fee.lowerBound ? "≥ " : ""}{pct(sz.feeApr)}</> : "insufficient liquidity data"}
+              {sz.tvlFlag && <span className="dilflag"> ⚑ {sz.tvlNote}</span>}
             </div>
-            <div className={cls(md.yield.netApr)}>
-              <b>{md.fee.lowerBound && Number.isFinite(md.yield.netApr) ? "≥ " : ""}{pct(md.yield.netApr)}</b>
-              {md.fee.adaptive && Number.isFinite(md.yieldAtBaseFee.netApr) && <span className="muted small"> (with the base fee only: {pct(md.yieldAtBaseFee.netApr)})</span>}
+            <div>
+              <b>Projected net yield at a {usd(sz.depositUsd)} deposit (Fee APR − Modeled LVR)</b>
             </div>
-            <div>Break-even σ</div>
+            <div className={cls(sz.netApr)} data-testid="net-at-size">
+              <b>{md.fee.lowerBound && Number.isFinite(sz.netApr) ? "≥ " : ""}{pct(sz.netApr)}</b>
+              <span className="muted small"> (infinitesimal position: {pct(md.yield.netApr)})</span>
+              {md.fee.adaptive && Number.isFinite(md.yieldAtBaseFee.netApr) && <span className="muted small"> (with the base fee only, infinitesimal: {pct(md.yieldAtBaseFee.netApr)})</span>}
+            </div>
+            <div>Break-even σ (infinitesimal position)</div>
             <div>{pct(md.yield.breakevenSigma, 0)}</div>
-            <div>Break-even daily volume (net yield = 0)</div>
-            <div>{usd(md.breakevenVolumeUsdPerDay)}</div>
-            <div>Volume coverage (24h volume ÷ break-even)</div>
+            <div>Break-even daily volume (net yield = 0, infinitesimal position)</div>
+            <div>{usd(md.breakevenVolumeUsdPerDay)} <span className="muted small">({usd(sz.breakevenVolumeUsdPerDay)} at {usd(sz.depositUsd)})</span></div>
+            <div>Volume coverage (24h volume ÷ break-even, infinitesimal position)</div>
             <div className={Number.isFinite(md.yield.volumeCoverage) ? (md.yield.volumeCoverage >= 1 ? "pos" : "neg") : ""}>{mult(md.yield.volumeCoverage)}</div>
             <div>Active-liquidity LVR per day</div>
             <div>
               {usd(md.lvrUsdPerDayActive)} per day, if all active liquidity were one position
             </div>
           </div>
+          <SizeTable snap={snap} deposit={deposit} />
           {md.fee.lowerBound && <div className="warn small">⚑ {md.fee.sourceLabel}. This pool charges an adaptive fee above its base fee, so the fee APR, net yield, volume coverage and break-even figures above use the base fee only and understate the pool.{md.fee.note ? ` (${md.fee.note})` : ""}</div>}
           {md.fee.clamp && <div className="warn small">⚑ {md.fee.note}: the multiplier was clamped, so the effective fee is a bound, not a measurement.</div>}
           {!md.yield.inRange && <div className="warn small">This range does not contain the current price: modeled fees and LVR are both 0.</div>}
@@ -197,6 +216,7 @@ export default function PoolView({ address }: { address: string }) {
         </section>
       </div>
 
+      <DataQualityCard snap={snap} />
       <FeeCheckCard snap={snap} />
       <DowntimeCard snap={snap} />
       {snap.category === "tokenized-stock" && <RegimeCard snap={snap} />}
@@ -228,13 +248,17 @@ export default function PoolView({ address }: { address: string }) {
             <div>
               {ins.activeTick} / {ins.tickSpacing}
             </div>
-            <div>Active tick-array bounds (ticks)</div>
+            <div>Active tick range (current tick spacing interval, ticks)</div>
             <div>
               {ins.activeTickBounds.lower} … {ins.activeTickBounds.upper}
             </div>
-            <div>Active tick-array bounds (price)</div>
+            <div>Active tick range (current tick spacing interval, price)</div>
             <div>
               {price(ins.activeTickBounds.priceLower)} … {price(ins.activeTickBounds.priceUpper)}
+            </div>
+            <div>Tick array holding the active tick: start index / span (88 × tick spacing)</div>
+            <div>
+              {tickArrayStart(ins.activeTick, ins.tickSpacing)} / {tickArraySpan(ins.tickSpacing)} (covers {tickArrayStart(ins.activeTick, ins.tickSpacing)} … {tickArrayStart(ins.activeTick, ins.tickSpacing) + tickArraySpan(ins.tickSpacing)})
             </div>
             <div>Hypothetical position tick bounds (Orca A/B ticks)</div>
             <div>
@@ -297,7 +321,7 @@ export default function PoolView({ address }: { address: string }) {
       </details>
 
       <FeeTierCompare address={snap.address} />
-      <Planner snap={snap} lo={lo} hi={hi} setLo={setLo} setHi={setHi} horizon={horizon} setHorizon={setHorizon} onApply={() => load({ lo, hi })} busy={busy} />
+      <Planner snap={snap} lo={lo} hi={hi} setLo={setLo} setHi={setHi} horizon={horizon} setHorizon={setHorizon} onApply={() => load({ lo, hi })} busy={busy} depositText={depositText} setDepositText={setDepositText} deposit={deposit} />
       <StagePanel snap={snap} lo={lo} hi={hi} />
     </>
   );
@@ -305,6 +329,7 @@ export default function PoolView({ address }: { address: string }) {
 
 function SigmaTable({ snap }: { snap: Snapshot }) {
   const si = snap.model.sigmaInfo;
+  const dq = snap.dataQuality;
   const ins = snap.inspection;
   const refDt = si.referenceSampleSec ? `${(si.referenceSampleSec / 60).toFixed(0)}m` : "n/a";
   return (
@@ -332,6 +357,13 @@ function SigmaTable({ snap }: { snap: Snapshot }) {
               <b>{pctOrInsufficient(si.robust, 1)}</b>
             </td>
             <td className="left">board, planner and yield model all use this value</td>
+          </tr>
+          <tr>
+            <td>Robust 30m without the {dq.metrics.outliers.trimmed} largest |return| (top {DQ.OUTLIER_TRIM_FRACTION * 100}%, outlier check)</td>
+            <td className={dq.flags.some((f) => f.key === "sigma-outliers") ? "neg" : ""}>{pctOrInsufficient(dq.metrics.outliers.sigmaTrimmed, 1)}</td>
+            <td className="left">
+              {dq.metrics.outliers.ratio == null ? "n/a" : `all returns are ${dq.metrics.outliers.ratio >= 0 ? "+" : ""}${(dq.metrics.outliers.ratio * 100).toFixed(1)}% vs this`}; {dq.metrics.outliers.returns} pooled returns, {dq.metrics.outliers.trimmed} dropped (with their elapsed time){dq.metrics.outliers.largest.length ? `; largest |log return|: ${dq.metrics.outliers.largest.map((x) => `${(x.absLogReturn * 100).toFixed(2)}% at ${new Date(x.toSec * 1000).toISOString().slice(5, 16).replace("T", " ")}`).join(", ")} UTC` : ""}. {dq.flags.some((f) => f.key === "sigma-outliers") ? "⚠ flagged: σ is driven by a few extreme returns" : `not flagged (threshold ${DQ.OUTLIER_WARN_RATIO * 100}%)`}. The headline σ is not changed.
+            </td>
           </tr>
           <tr>
             <td>Cross-check 60m subsampled</td>
@@ -431,7 +463,7 @@ function BreakevenAlgebra({ snap }: { snap: Snapshot }) {
         {`fee income per unit liquidity  = lpFee · V / L_eff       (V = quote-token volume per year; L_eff = effective liquidity, see above)
 LVR per unit liquidity         = σ² · √P / 4                (does not depend on pool liquidity)
 net yield = 0  ⇒  lpFee · V* / L_eff = σ² · √P / 4
-              ⇒  V* = σ² · L_eff · √P / (4 · lpFee) = V · (LVR per L) ÷ (fee per L)   (range width cancels: both sides are per unit liquidity)
+              ⇒  V* = σ² · L_eff · √P / (4 · lpFee) = V · (LVR per L) ÷ (fee per L)   (infinitesimal position: range width cancels, both sides are per unit liquidity. A finite deposit adds ell to L_eff: V* = σ² · (L_eff + ell) · √P / (4 · lpFee), which depends on the range through ell)
 lpFee = f_eff · (1 − protocol share) = ${num2(ins.feeRate * 100, 4)}% · (1 − ${num2(ins.protocolFeeRatePct, 1)}%) = ${num2(ins.lpFeeRate * 100, 5)}%   (f_eff = ${md.fee.adaptive ? `${md.fee.multiplier.toFixed(3)} × base ${num2(ins.baseFeeRate * 100, 4)}%, ${md.fee.sourceLabel}` : "the base fee; static pool"})
 V* = ${num2(sig2, 4)} · ${sci(ins.Lfee_real)} · √${price(ins.P)} / (4 · ${num2(ins.lpFeeRate, 6)}) = ${sci(ins.breakevenVolumeQuotePerYear)} ${q}/yr
 V* per day = V* ÷ 365 × ${q} USD ${num2(ins.quoteUsd, 4)} = ${usd(md.breakevenVolumeUsdPerDay)}/day
@@ -628,6 +660,11 @@ function RegimeCard({ snap }: { snap: Snapshot }) {
             <tbody>{ry.rows.map(row)}</tbody>
           </table>
           </div>
+          {ry.note && (
+            <div className="note small" data-testid="regime-transition-note">
+              {ry.note}
+            </div>
+          )}
           {(() => {
             const allRow = ry.rows.find((r) => r.key === "all" && r.status === "ok");
             const head = snap.model.yield.netApr;
@@ -690,8 +727,132 @@ function RegimeCard({ snap }: { snap: Snapshot }) {
   );
 }
 
-function Planner(props: { snap: Snapshot; lo: string; hi: string; setLo: (s: string) => void; setHi: (s: string) => void; horizon: string; setHorizon: (s: string) => void; onApply: () => void; busy: boolean }) {
-  const { snap, lo, hi } = props;
+function SizeTable({ snap, deposit }: { snap: Snapshot; deposit: number }) {
+  const rows = sizeTable(snap);
+  const md = snap.model;
+  return (
+    <div className="sizetable tablewrap" data-testid="size-table" style={{ marginTop: 12 }}>
+      <div className="muted small" style={{ marginBottom: 4 }}>
+        Net yield by deposit size, same range ({price(md.range.lo)} – {price(md.range.hi)}), same σ, volume and L_eff. Fee share = ell ÷ (L_eff + ell).
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Deposit</th>
+            {rows.map((r) => (
+              <th key={r.depositUsd}>{usd(r.depositUsd)}</th>
+            ))}
+            <th title="An infinitesimal position: the pool's L_eff is not diluted.">→ 0</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Fee share</td>
+            {rows.map((r) => (
+              <td key={r.depositUsd}>{pct(r.feeShare, 2)}</td>
+            ))}
+            <td>0%</td>
+          </tr>
+          <tr>
+            <td>Dilution (fee APR ÷ infinitesimal)</td>
+            {rows.map((r) => (
+              <td key={r.depositUsd}>×{Number.isFinite(r.dilution) ? r.dilution.toFixed(2) : "n/a"}</td>
+            ))}
+            <td>×1.00</td>
+          </tr>
+          <tr>
+            <td>Fee APR</td>
+            {rows.map((r) => (
+              <td key={r.depositUsd}>{pct(r.feeApr)}</td>
+            ))}
+            <td>{pct(md.yield.feeApr)}</td>
+          </tr>
+          <tr>
+            <td>
+              <b>Net yield</b>
+            </td>
+            {rows.map((r) => (
+              <td key={r.depositUsd} className={cls(r.netApr)} title={r.tvlNote ?? undefined}>
+                <b>{pct(r.netApr)}</b>
+                {r.tvlFlag && <span className="dilflag"> ⚑</span>}
+              </td>
+            ))}
+            <td className={cls(md.yield.netApr)}>
+              <b>{pct(md.yield.netApr)}</b>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <div className="muted small" style={{ marginTop: 4 }}>
+        ⚑ = deposit above 10% of the pool's TVL ({usd(snap.measured.tvlUsd)}): fees diluted. LVR drag is {pct(md.yield.lvrDrag)} at every size. Selected size {usd(deposit)} is set in the planner card below.
+      </div>
+    </div>
+  );
+}
+
+function DataQualityCard({ snap }: { snap: Snapshot }) {
+  const dq = snap.dataQuality;
+  const m = dq.metrics;
+  const o = m.outliers;
+  const min = (s: number) => `${s / 60} min`;
+  const rows: { key: string; name: string; value: string; rule: string }[] = [
+    { key: "stale-candles", name: "Candle freshness", value: m.newestCandleAgeSec == null ? "no candles" : m.newestCandleAgeSec === 0 ? "newest 5m candle is the current (still forming) interval" : `newest 5m candle closed ${duration(m.newestCandleAgeSec)} ago`, rule: `warn > ${min(DQ.STALE_WARN_SEC)}, bad > ${DQ.STALE_BAD_SEC / 3600} h` },
+    { key: "price-gap", name: "Price gap: CoinGecko pool price vs on-chain price", value: m.priceGapBps == null ? "n/a" : `${m.priceGapBps.toFixed(1)} bps`, rule: `warn > ${DQ.PRICE_GAP_WARN_BPS} bps, bad > ${DQ.PRICE_GAP_BAD_BPS} bps` },
+    { key: "volume-mismatch", name: "Volume consistency: CoinGecko h24 vs sum of the 5m candles (24h)", value: m.candleVolumeUsd24h == null ? "n/a" : `${usd(m.coingeckoVolumeUsd24h)} vs ${usd(m.candleVolumeUsd24h)} (${m.candlesIn24h} candles): ${m.volumeMismatch == null ? "n/a" : `${(m.volumeMismatch * 100).toFixed(1)}% apart`}`, rule: `warn > ${DQ.VOLUME_MISMATCH_WARN * 100}%, bad > ${DQ.VOLUME_MISMATCH_BAD * 100}%` },
+    { key: "turnover", name: "Turnover: 24h volume ÷ TVL", value: m.turnover == null ? "n/a" : `${m.turnover.toFixed(2)}×`, rule: `warn > ${DQ.TURNOVER_WARN}×, bad > ${DQ.TURNOVER_BAD}×` },
+    { key: "low-tvl", name: "TVL floor", value: usd(m.tvlUsd), rule: `warn < ${usd(DQ.LOW_TVL_WARN_USD)}` },
+    { key: "sigma-outliers", name: "σ without the largest 0.1% of 30m returns", value: `${pctOrInsufficient(o.sigmaFull, 1)} (all) vs ${pctOrInsufficient(o.sigmaTrimmed, 1)} (without ${o.trimmed} of ${o.returns})${o.ratio == null ? "" : `: ${o.ratio >= 0 ? "+" : ""}${(o.ratio * 100).toFixed(1)}%`}`, rule: `warn > ${DQ.OUTLIER_WARN_RATIO * 100}%, bad > ${DQ.OUTLIER_BAD_RATIO * 100}%` },
+    { key: "coverage", name: "Coverage: 5m intervals of the last 24h with a candle", value: `${(m.coverage24h * 100).toFixed(0)}% (${Math.round(m.coverage24h * DQ.INTERVALS_24H)} of ${DQ.INTERVALS_24H})`, rule: `warn < ${DQ.COVERAGE_WARN * 100}%` },
+  ];
+  const status = (key: string) => dq.flags.find((f) => f.key === key);
+  return (
+    <section className="card measured dqcard" style={{ marginTop: 16 }} data-testid="data-quality">
+      <h3>
+        <Measured /> Data quality {dq.worst === "ok" ? <span className="pos small">all checks passed</span> : <DataQualityBadges dq={dq} />}
+      </h3>
+      <p className="muted small">
+        Checks on the inputs behind this page, computed from the same read as the numbers above (as of {new Date(dq.asOf).toLocaleTimeString()}). Nothing is hidden or changed: a flag tells you how far to trust the row. On the board, pools with a "bad" flag are ranked below clean pools when sorting by net yield.
+      </p>
+      <div className="tablewrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Check</th>
+              <th>Status</th>
+              <th className="left">Value</th>
+              <th className="left">Rule</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => {
+              const f = status(r.key);
+              return (
+                <tr key={r.key} title={f?.reason}>
+                  <td>{r.name}</td>
+                  <td className={f ? (f.severity === "bad" ? "neg" : "") : "pos"}>{f ? (f.severity === "bad" ? "BAD" : "warn") : "ok"}</td>
+                  <td className="left">{r.value}</td>
+                  <td className="left muted">{r.rule}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {dq.flags.map((f) => (
+        <div key={f.key} className={f.severity === "bad" ? "err small" : "warn small"}>
+          <b>{f.severity === "bad" ? "BAD" : "warn"} · {f.label}:</b> {f.reason}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function Planner(props: { snap: Snapshot; lo: string; hi: string; setLo: (s: string) => void; setHi: (s: string) => void; horizon: string; setHorizon: (s: string) => void; onApply: () => void; busy: boolean; depositText: string; setDepositText: (s: string) => void; deposit: number }) {
+  const { snap, lo, hi, deposit } = props;
+  const stmt = sizeAwareStatement(snap, deposit);
+  const depositBad = !(Number(props.depositText) >= DEPOSIT_MIN_USD && Number(props.depositText) <= DEPOSIT_MAX_USD);
+  const inPresets = (SIZE_OPTIONS as readonly number[]).includes(Number(props.depositText));
+  const [ranDeposit, setRanDeposit] = useState<number | null>(null);
   const [rows, setRows] = useState<StressRow[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [run, setRun] = useState(false);
@@ -705,10 +866,11 @@ function Planner(props: { snap: Snapshot; lo: string; hi: string; setLo: (s: str
     setRun(true);
     setErr(null);
     try {
-      const r = await fetch("/api/plan", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: snap.address, lo: Number(lo), hi: Number(hi), horizonDays: Number(props.horizon) }) });
+      const r = await fetch("/api/plan", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: snap.address, lo: Number(lo), hi: Number(hi), horizonDays: Number(props.horizon), depositUsd: deposit }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? r.statusText);
       setRows(j.rows);
+      setRanDeposit(j.depositUsd ?? null);
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -729,6 +891,20 @@ function Planner(props: { snap: Snapshot; lo: string; hi: string; setLo: (s: str
           Range high ({snap.quote.symbol})
           <input value={hi} onChange={(e) => props.setHi(e.target.value)} inputMode="decimal" />
         </label>
+        <label title="Deposit used for the fee share ell ÷ (L_eff + ell): the net yield in the card above, the size-aware statement below and the stress table all use it.">
+          Deposit size (USD)
+          <span style={{ display: "flex", gap: 6 }}>
+            <select value={inPresets ? props.depositText : "custom"} onChange={(e) => e.target.value !== "custom" && props.setDepositText(e.target.value)} aria-label="Deposit size preset" data-testid="planner-size-select">
+              {SIZE_OPTIONS.map((d) => (
+                <option key={d} value={d}>
+                  ${d / 1000}K
+                </option>
+              ))}
+              <option value="custom">custom</option>
+            </select>
+            <input value={props.depositText} onChange={(e) => props.setDepositText(e.target.value)} inputMode="decimal" style={{ width: 110 }} aria-label="Custom deposit in USD" data-testid="planner-size-input" />
+          </span>
+        </label>
         <label>
           Horizon (days)
           <input value={props.horizon} onChange={(e) => props.setHorizon(e.target.value)} inputMode="numeric" style={{ width: 80 }} />
@@ -745,9 +921,15 @@ function Planner(props: { snap: Snapshot; lo: string; hi: string; setLo: (s: str
           {run ? "Running…" : "Run stress scenarios"}
         </button>
       </div>
+      {depositBad && <div className="warn small">Deposit must be between {usd(DEPOSIT_MIN_USD)} and {usd(DEPOSIT_MAX_USD)}; using {usd(deposit)} until it is.</div>}
       {err && <div className="err">{err}</div>}
       {rows && (
-        <table style={{ marginTop: 12 }}>
+        <div className="muted small" style={{ marginTop: 10 }}>
+          Stress scenarios for a {ranDeposit != null ? usd(ranDeposit) : "?"} deposit (fee share ell ÷ (L_eff + ell), ell fixed at the entry price). Click "Run stress scenarios" again after changing the size.
+        </div>
+      )}
+      {rows && (
+        <table style={{ marginTop: 6 }}>
           <thead>
             <tr>
               <th>Scenario</th>
@@ -778,14 +960,13 @@ function Planner(props: { snap: Snapshot; lo: string; hi: string; setLo: (s: str
           </tbody>
         </table>
       )}
-      <div className="note small">
-        Range width scales both fee APR and LVR drag by the same factor, so it changes the size of the net yield, not its sign. What changes the sign: pool/fee tier, volume, sigma, regime.
-        {Number.isFinite(snap.model.yield.volumeCoverage) && (
-          <>
-            {" "}
-            Here fee APR ÷ LVR drag = {mult(snap.model.yield.volumeCoverage)} for every range width (σ {pctOrInsufficient(snap.model.sigma, 0)}, 24h volume {usd(snap.measured.volume24hUsd)}).
-          </>
-        )}
+      <div className="note small" data-testid="size-statement">
+        <div>{stmt.headline}</div>
+        <div style={{ marginTop: 4 }}>{stmt.widths}</div>
+        <div style={{ marginTop: 4 }}>{stmt.why}</div>
+        <div className="muted" style={{ marginTop: 4 }}>
+          Computed for the range of the card above ({price(snap.model.range.lo)} – {price(snap.model.range.hi)}; press "Recompute card" after editing the range); the three widths are unsnapped ±% ranges around the current price. What changes the sign for any size: the pool and fee tier, volume, σ and the regime.
+        </div>
       </div>
       <p className="muted small">Out of range the position holds 100% of one asset and earns 0 fees and 0 LVR. The planner horizon ({props.horizon}d) feeds both the simulated and the replayed out-of-range figures above. All figures are model estimates under the assumptions in the Formula &amp; Inputs drawer.</p>
     </section>

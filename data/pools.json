@@ -1,5 +1,88 @@
 {
   "generatedAt": "2026-12-10T13:36:11.668Z",
+  "selection": {
+    "method": "hand-picked from the verified candidates (no scoring rule, no ranking by TVL or volume)",
+    "recordedNote": "This block was added after the fact to document the choice made when data/pools.json was generated. It does not change which pools the app serves.",
+    "candidates": 23,
+    "passedDataQuality": 23,
+    "selected": 15,
+    "selectedMix": {
+      "spl": 8,
+      "tokenized-stock": 7
+    },
+    "candidateMix": {
+      "spl": 14,
+      "tokenized-stock": 9
+    },
+    "statement": "All 23 candidates passed the data-quality checks listed under \"thresholds\" (23 of 23 ok). The 15 served pools were then picked by hand for two reasons: (1) a balanced mix of 8 SPL pairs and 7 tokenized stocks, and (2) the CoinGecko credit budget: every served pool costs a fixed set of CoinGecko calls on each background refresh (measured by scripts/measure-credits.ts), so the served set was capped rather than serving all 23. The choice was not made by size or liquidity: the served set includes AAPLx / USDC (TVL $11.9K at verification) and the excluded set includes cbBTC / USDC (TVL $2.89M). No pool-specific defect was recorded for any excluded pool: each of them passed every check.",
+    "excluded": [
+      {
+        "address": "5hWJUNTtEtKmKgDXpthJXXRRmJrz5vJ7uJzrUNVdrwLg",
+        "name": "USDC / JitoSOL",
+        "category": "spl",
+        "tvlUsd": 196171.5548,
+        "vol24Usd": 263894.477821656,
+        "reason": "verified, not selected: not picked for the category mix and the CoinGecko credit budget (no pool-specific reason was recorded at curation time)"
+      },
+      {
+        "address": "Ckp1kwZqosaLU1h3zWtuaMBubyWM7LX3cxYezRVin7p2",
+        "name": "TRUMP / SOL",
+        "category": "spl",
+        "tvlUsd": 99158.7458,
+        "vol24Usd": 283934.720819464,
+        "reason": "verified, not selected: not picked for the category mix and the CoinGecko credit budget (no pool-specific reason was recorded at curation time)"
+      },
+      {
+        "address": "3ndjN1nJVUKGrJBc1hhVpER6kWTZKHdyDrPyCJyX3CXK",
+        "name": "KMNO / USDC",
+        "category": "spl",
+        "tvlUsd": 1189905.2828,
+        "vol24Usd": 1738015.08871342,
+        "reason": "verified, not selected: not picked for the category mix and the CoinGecko credit budget (no pool-specific reason was recorded at curation time)"
+      },
+      {
+        "address": "BofA2ViUSudPBTUms2KRuG6AHNeMawjNfwqTJDgx5BKW",
+        "name": "PUMP / SOL",
+        "category": "spl",
+        "tvlUsd": 1985812.7848,
+        "vol24Usd": 1718149.92822378,
+        "reason": "verified, not selected: not picked for the category mix and the CoinGecko credit budget (no pool-specific reason was recorded at curation time)"
+      },
+      {
+        "address": "AqJ5JYNb7ApkJwvbuXxPnTtKeuizjvC1s2fkp382y9LC",
+        "name": "mSOL / USDC",
+        "category": "spl",
+        "tvlUsd": 114884.7913,
+        "vol24Usd": 141540.5549277,
+        "reason": "verified, not selected: not picked for the category mix and the CoinGecko credit budget (no pool-specific reason was recorded at curation time)"
+      },
+      {
+        "address": "HxA6SKW5qA4o12fjVgTpXdq2YnZ5Zv1s7SB4FFomsyLM",
+        "name": "cbBTC / USDC",
+        "category": "spl",
+        "tvlUsd": 2888602.0405,
+        "vol24Usd": 13959874.7796635,
+        "reason": "verified, not selected: not picked for the category mix and the CoinGecko credit budget (no pool-specific reason was recorded at curation time)"
+      },
+      {
+        "address": "8Vy5Rjb9vg5nLb8L1r4Di8p9py5BTkp8UJSMHG8AD2zs",
+        "name": "NVDAx / SOL",
+        "category": "tokenized-stock",
+        "tvlUsd": 114558.1639,
+        "vol24Usd": 507792.664280654,
+        "reason": "verified, not selected: not picked for the category mix and the CoinGecko credit budget (no pool-specific reason was recorded at curation time)"
+      },
+      {
+        "address": "8Z9m9PzPSMJymPHY7Rsbye4QCJHzxTrban5kcgujc6bw",
+        "name": "QQQx / SOL",
+        "category": "tokenized-stock",
+        "tvlUsd": 22251.2421,
+        "vol24Usd": 213533.735841833,
+        "reason": "verified, not selected: not picked for the category mix and the CoinGecko credit budget (no pool-specific reason was recorded at curation time)"
+      }
+    ],
+    "survivorshipNote": "Survivorship: the 23 candidates are a hand-collected list (CANDIDATES in scripts/verify-pools.ts), not an exhaustive scan of Orca, and they were verified on 2026-12-10 among pools that were active that day (each needed at least $5000 TVL and $20000 24h volume). Pools that were already dead, delisted or drained before that date were never candidates, so they appear nowhere in this report. The board therefore describes pools that survived to 2026-12-10, not a random sample of Orca pools of the past, and its yields say nothing about pools that failed."
+  },
   "pools": [
     {
       "address": "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE",

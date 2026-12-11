@@ -276,50 +276,19 @@ describe("regime table and sibling comparison use the effective L (with a marked
   });
 
   it("a sibling pool without enough tick data falls back to the one-tick L and is marked; the curated pool does not", async () => {
-    vi.resetModules();
-    const SOL = "So11111111111111111111111111111111111111112";
-    const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-    const SELF = "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE";
-    const SIB = "Sib1" + "x".repeat(36);
-    const mk = (a: string, base: string, quote: string, tvl: number) => ({
-      id: `solana_${a}`,
-      attributes: { address: a, name: "SOL / USDC", base_token_price_usd: "100", quote_token_price_usd: "1", base_token_price_quote_token: "100", reserve_in_usd: String(tvl), volume_usd: { h24: "1000000" }, price_change_percentage: { h24: "1" }, pool_created_at: "2024-01-01T00:00:00Z" },
-      relationships: { base_token: { data: { id: `solana_${base}` } }, quote_token: { data: { id: `solana_${quote}` } }, dex: { data: { id: "orca" } } },
-    });
-    const pools = [mk(SELF, SOL, USDC, 1e7), mk(SIB, SOL, USDC, 1e6)];
-    const synthCandles = candles.slice(-2016).map((c) => ({ ...c, t: Math.floor(Date.now() / 1000 / 300) * 300 - (2016 - 1) * 300 + (c.t - candles[candles.length - 2016].t) }));
-    vi.doMock("../src/lib/coingecko", () => ({ getTokenPools: async (_m: string, page: number) => ({ data: page === 1 ? pools : [] }), getPoolOhlcv: async () => synthCandles, getPool: async () => ({ data: pools[0] }) }));
-    vi.doMock("../src/lib/orca", async (orig) => {
-      const real = await orig<typeof import("../src/lib/orca")>();
-      return { ...real, fetchWhirlpool: async (address: string) => ({ address, tickSpacing: 8, feeRate: 400, protocolFeeRate: 1300, liquidityRaw: 10n ** 15n, sqrtPriceX64: BigInt(Math.round(Math.sqrt(0.1) * 2 ** 64)), tickCurrentIndex: 0, tokenMintA: SOL, tokenMintB: USDC, tokenVaultA: "", tokenVaultB: "", decimalsA: 9, decimalsB: 6, slot: 1 }) };
-    });
-    vi.doMock("../src/lib/liquidity", async (orig) => {
-      const real = await orig<typeof import("../src/lib/liquidity")>();
-      const orcaMock = await import("../src/lib/orca");
-      const mkLiq = async (q: { address: string }) => {
-        const wp = await orcaMock.fetchWhirlpool(q.address);
-        const Lnow = orcaMock.liquidityReal(wp.liquidityRaw, wp.decimalsA, wp.decimalsB);
-        const ok = q.address === SELF;
-        return { address: q.address, asOf: "2026-01-01T00:00:00.000Z", slot: 7, wp, status: ok ? ("ok" as const) : ("insufficient" as const), reason: ok ? null : "insufficient liquidity data: tick arrays missing", Lnow, Leff: ok ? Lnow * 2 : NaN, ratio: ok ? 2 : NaN, flagged: ok, misstatementPct: ok ? 100 : null, threshold: 0.25, window: { fromSec: 0, toSec: 1, candles: 0, candlesUsed: 0, volumeQuote: 0, volumeUsedShare: 0 }, profile: { arraysRequested: 0, arraysExisting: 0, initializedTicks: 0, coverage: { lo: 0, hi: 0 }, truncated: false, spanTicks: null, spanMinL: null, spanMaxL: null, up: null, down: null }, candlesL: [] };
-      };
-      return { ...real, loadLiquidity: mkLiq, getLiquidity: mkLiq };
-    });
-    const { buildCompare } = await import("../src/lib/compare");
-    const { POOLS } = await import("../src/lib/pools");
-    const cfg = POOLS.find((x) => x.address === SELF)!;
-    const out = await buildCompare(cfg, new Set(POOLS.map((x) => x.address)));
+    const { mockCompare, selfBytes } = await import("./compare-mocks");
+    const selfL = new DataView(selfBytes().buffer).getBigUint64(49, true);
+    const m = await mockCompare([{ index: 8, ts: 4, fee: 400, L: selfL, tvl: 1e6, vol: 1_000_000 }], { insufficientSiblingL: true });
+    const out = await m.run();
     const self = out.rows.find((r) => r.isSelf)!;
     const sib = out.rows.find((r) => !r.isSelf)!;
     expect(self.lSource).toBe("effective");
-    expect(self.effectiveL).toBeCloseTo(self.activeL * 2, 6);
-    expect(self.lFlagged).toBe(true);
+    expect(self.effectiveL).toBeCloseTo(self.activeL * 1.2, 6);
     expect(sib.lSource).toBe("one-tick");
     expect(sib.lNote).toMatch(/insufficient liquidity data/);
     expect(Number.isFinite(sib.feeApr)).toBe(true);
-    // fee APR is proportional to 1 / L: same pool inputs, self uses 2x the L -> half the fee APR
-    expect(sib.feeApr / self.feeApr).toBeCloseTo(2, 6);
-    vi.doUnmock("../src/lib/coingecko");
-    vi.doUnmock("../src/lib/orca");
-    vi.doUnmock("../src/lib/liquidity");
+    // fee APR is proportional to 1 / L: same fee, volume and range, and the sibling uses the one-tick L = self's one-tick L, so self (L_eff = 1.2 x) earns 1/1.2 of it
+    expect(sib.feeApr / self.feeApr).toBeCloseTo(1.2, 6);
+    m.unmock();
   });
 });

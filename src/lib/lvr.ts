@@ -2,7 +2,7 @@
 // Locked formula (Milionis et al., continuous-time CLMM): LVR rate = sigma^2 * L * sqrt(P) / 4
 // in quote units per unit time while the price is in range; 0 LVR and 0 fees while out of range.
 import type { Candle } from "./coingecko";
-import { usRegime, type Regime } from "./regime";
+import { intervalRegime, type Regime } from "./regime";
 
 export const SECONDS_PER_YEAR = 365.25 * 24 * 3600;
 
@@ -192,20 +192,37 @@ export function sigmaSet(candles5m: Candle[], refSeries: [number, number][] | nu
 }
 
 // ---------- Regime split (robust estimator on each regime's returns) ----------
-export type RegimeSigma = { sigma: number; returns: number; returnsPerOffset: number; seconds: number };
-export type RegimeKey = Regime | "off-or-weekend" | "all";
-const inRegime = (key: RegimeKey, tSec: number) => {
-  const r = usRegime(tSec * 1000);
+// Every 30-minute return falls in exactly one of these classes (see intervalRegime in regime.ts): wholly in market hours, wholly in weekday off-hours, wholly in the weekend,
+// STRADDLING a 09:30 / 16:00 ET open or close ("open-close-transition", the market-open repricing: usually the largest LVR event of a tokenized stock), or crossing a
+// weekday/weekend midnight ("mixed"). The market-hours and off-hours rows use only their own wholly-inside returns, so they leave the transition returns out and
+// understate LVR; the transition returns are reported as their own bucket and are part of "all". "us-market-hours+transition" = market-hours returns plus the
+// straddling ones (the straddling return also spans up to 25 minutes of off-hours, so this is an upper-side estimate of market-hours variance).
+export type RegimeSigma = { sigma: number; returns: number; returnsPerOffset: number; seconds: number; sumSq: number /* sum of squared log returns pooled in this bucket (variance contribution) */ };
+export type RegimeKey = Regime | "off-or-weekend" | "all" | "open-close-transition" | "us-market-hours+transition";
+const inRegime = (key: RegimeKey, aSec: number, bSec: number) => {
   if (key === "all") return true;
-  return key === "off-or-weekend" ? r !== "us-market-hours" : r === key;
+  const r = intervalRegime(aSec, bSec);
+  switch (key) {
+    case "off-or-weekend":
+      return r !== "us-market-hours" && r !== "open-close-transition";
+    case "us-market-hours+transition":
+      return r === "us-market-hours" || r === "open-close-transition";
+    default:
+      return r === key;
+  }
 };
-/** A return counts toward a regime only when BOTH of its endpoints (and so the whole <=2h interval) are in that regime. */
+/** Regimes whose few returns are still reported (with their sample count) instead of being gated at MIN_RETURNS_PER_OFFSET: a week holds only ~50 straddling returns. */
+const SMALL_SAMPLE_KEYS: RegimeKey[] = ["open-close-transition"];
+/** A return counts toward a regime only when its whole interval lies in that regime (it is not enough that both endpoints are). */
 export function regimeSigma(candles5m: Candle[], key: RegimeKey): RegimeSigma {
-  const e = subsampledSigma(candles5m, { sampleSec: ROBUST_SAMPLE_SEC, keep: (a, b) => inRegime(key, a) && inRegime(key, b) });
-  return { sigma: e.sigma, returns: e.returns, returnsPerOffset: e.returnsPerOffset, seconds: e.seconds };
+  const e = subsampledSigma(candles5m, { sampleSec: ROBUST_SAMPLE_SEC, minPerOffset: 0, keep: (a, b) => inRegime(key, a, b) });
+  const raw = e.sigma; // minPerOffset 0: finite whenever there is any return
+  const sumSq = Number.isFinite(raw) ? (raw * raw * e.seconds) / SECONDS_PER_YEAR : 0;
+  const gated = !SMALL_SAMPLE_KEYS.includes(key) && e.returnsPerOffset < MIN_RETURNS_PER_OFFSET;
+  return { sigma: gated ? NaN : raw, returns: e.returns, returnsPerOffset: e.returnsPerOffset, seconds: e.seconds, sumSq };
 }
 export function sigmaByRegime(candles5m: Candle[]): Record<RegimeKey, RegimeSigma> {
-  const keys: RegimeKey[] = ["us-market-hours", "off-hours", "weekend", "off-or-weekend", "all"];
+  const keys: RegimeKey[] = ["us-market-hours", "off-hours", "weekend", "off-or-weekend", "all", "open-close-transition", "us-market-hours+transition"];
   return Object.fromEntries(keys.map((k) => [k, regimeSigma(candles5m, k)])) as Record<RegimeKey, RegimeSigma>;
 }
 
@@ -250,17 +267,29 @@ export type YieldInputs = {
   feeRate: number; // pool fee fraction (e.g. 0.0004)
   protocolFeeRate?: number; // bps of the fee taken by protocol (0..10000)
   volumeQuotePerYear: number; // 24h volume converted to quote units, annualized (x365)
+  /** Quote token price in USD. Needed only to size a deposit given in USD (the second argument of yieldModel). */
+  quoteUsd?: number;
+  /**
+   * The position's own liquidity (real units), when it is already known (the stress planner fixes it at the entry price and keeps it across price shocks).
+   * Takes precedence over the USD deposit. Omitted + no deposit = an infinitesimal position (the pool's L_eff is not diluted).
+   */
+  ell?: number;
 };
 export type YieldResult = {
   inRange: boolean;
   feeApr: number; // fraction per year of position value, while in range
   lvrDrag: number; // fraction per year of position value, while in range
   netApr: number;
-  breakevenSigma: number; // sigma at which feeApr == lvrDrag (independent of range width)
-  breakevenVolumeQuotePerYear: number; // volume (quote units / year) at which feeApr == lvrDrag, at the given sigma (independent of range width)
+  breakevenSigma: number; // sigma at which feeApr == lvrDrag. For an infinitesimal position this does not depend on range width; at finite size it does (dilution depends on ell)
+  breakevenVolumeQuotePerYear: number; // volume (quote units / year) at which feeApr == lvrDrag, at the given sigma. Same remark: range-independent only for an infinitesimal position
   volumeCoverage: number; // actual volume / breakeven volume (== feeApr / lvrDrag while in range)
   lvrQuotePerYearPerL: number;
-  feeQuotePerYearPerL: number; // lpFee * V / L_fee
+  feeQuotePerYearPerL: number; // lpFee * V / (L_fee + ell): per unit of the position's own liquidity (ell = 0: lpFee * V / L_fee)
+  // ---- position size (see "Position size" below). depositUsd = 0 means an infinitesimal position: ell = 0, feeShare = 0, dilution = 1.
+  depositUsd: number;
+  ell: number; // the position's liquidity, real units (NaN when it cannot be sized: no quote USD price)
+  feeShare: number; // ell / (L_fee + ell): the share of the in-range fees the position earns
+  dilution: number; // fee APR at this size / fee APR of an infinitesimal position = L_fee / (L_fee + ell) = 1 - feeShare
 };
 
 const lpFeeOf = (i: Pick<YieldInputs, "feeRate" | "protocolFeeRate">) => i.feeRate * (1 - (i.protocolFeeRate ?? 0) / 10_000);
@@ -271,26 +300,50 @@ const feeSideL = (i: Pick<YieldInputs, "Lactive" | "Lfee">) => (i.Lfee === undef
  * feePerL = lpFee * V / L_fee and lvrPerL = sigma^2 * sqrt(P) / 4 (per unit liquidity), so V* = sigma^2 * L_fee * sqrt(P) / (4 * lpFee)
  * = V * lvrPerL / feePerL. Coverage = V / V* = feePerL / lvrPerL = fee APR / LVR drag, exactly.
  */
-export function breakevenVolumeQuotePerYear(i: Pick<YieldInputs, "P" | "Lactive" | "Lfee" | "sigma" | "feeRate" | "protocolFeeRate">): number {
+export function breakevenVolumeQuotePerYear(i: Pick<YieldInputs, "P" | "Lactive" | "Lfee" | "sigma" | "feeRate" | "protocolFeeRate"> & { ell?: number }): number {
   const lpFee = lpFeeOf(i);
   const L = feeSideL(i);
-  return lpFee > 0 && L > 0 ? (i.sigma * i.sigma * L * Math.sqrt(i.P)) / (4 * lpFee) : NaN;
+  const ell = i.ell ?? 0; // finite position: the pool the position competes in has L_fee + ell
+  return lpFee > 0 && L > 0 ? (i.sigma * i.sigma * (L + ell) * Math.sqrt(i.P)) / (4 * lpFee) : NaN;
 }
 
-export function yieldModel(i: YieldInputs): YieldResult {
+// ---------- Position size ----------
+// A real deposit D adds liquidity ell = (D / quoteUsd) / valuePerL(P, Pa, Pb) to the pool, so its share of the in-range fees is ell / (L_fee + ell), not ~0.
+//   fee per unit of the position's own liquidity = lpFee * V / (L_fee + ell)        (V = the pool's volume, held fixed)
+//   LVR per unit of the position's own liquidity = sigma^2 * sqrt(P) / 4           (unchanged: LVR is per unit liquidity)
+// The ratio fee / LVR is therefore NOT independent of range width at finite size: ell per dollar = 1 / valuePerL grows as the range narrows, which
+// dilutes the fee. For an infinitesimal position (ell -> 0) the old statement holds: range width scales the magnitude of net yield, never its sign.
+// Assumption: the pool's effective liquidity L_fee is the one over the ticks that traded, and the new liquidity sits on those same ticks (traded ticks inside the range).
+export const dilutionFactor = (Lfee: number, ell: number) => (Lfee > 0 && ell >= 0 ? Lfee / (Lfee + ell) : NaN);
+
+/** Liquidity (real units) that `depositUsd` buys in [Pa, Pb] at price P; 0 for no deposit, NaN when the quote USD price or the position value is unusable. */
+export function ellForDeposit(depositUsd: number, quoteUsd: number | undefined, P: number, Pa: number, Pb: number): number {
+  if (!(depositUsd > 0)) return 0;
+  const v = valuePerL(P, Pa, Pb);
+  return quoteUsd !== undefined && quoteUsd > 0 && v > 0 ? depositUsd / quoteUsd / v : NaN;
+}
+
+/**
+ * Fee APR, LVR drag and net yield of a hypothetical position. `depositUsd` (optional, needs `i.quoteUsd`) sizes the position: omitted or 0 = an infinitesimal
+ * position, which reproduces the pre-sizing result exactly (fee per unit liquidity = lpFee * V / L_fee).
+ */
+export function yieldModel(i: YieldInputs, depositUsd?: number): YieldResult {
   const v = valuePerL(i.P, i.Pa, i.Pb);
   const inRange = i.P > i.Pa && i.P < i.Pb;
   const lpFee = lpFeeOf(i);
   const L = feeSideL(i);
-  const feePerL = L > 0 ? (lpFee * i.volumeQuotePerYear) / L : NaN; // quote per year per unit ell
+  const ell = i.ell !== undefined ? i.ell : ellForDeposit(depositUsd ?? 0, i.quoteUsd, i.P, i.Pa, i.Pb);
+  const dep = depositUsd !== undefined && depositUsd > 0 ? depositUsd : 0;
+  const feePerL = L > 0 ? (lpFee * i.volumeQuotePerYear) / (L + ell) : NaN; // quote per year per unit ell
   const breakevenSigma = L > 0 ? Math.sqrt((4 * feePerL) / Math.sqrt(i.P)) : NaN;
-  const beVol = breakevenVolumeQuotePerYear(i);
+  const beVol = breakevenVolumeQuotePerYear({ ...i, ell });
   const coverage = beVol > 0 ? i.volumeQuotePerYear / beVol : NaN;
+  const size = { depositUsd: dep, ell, feeShare: L > 0 ? ell / (L + ell) : NaN, dilution: dilutionFactor(L, ell) };
   if (!inRange || v <= 0) {
-    return { inRange, feeApr: 0, lvrDrag: 0, netApr: 0, breakevenSigma, breakevenVolumeQuotePerYear: beVol, volumeCoverage: coverage, lvrQuotePerYearPerL: 0, feeQuotePerYearPerL: feePerL };
+    return { inRange, feeApr: 0, lvrDrag: 0, netApr: 0, breakevenSigma, breakevenVolumeQuotePerYear: beVol, volumeCoverage: coverage, lvrQuotePerYearPerL: 0, feeQuotePerYearPerL: feePerL, ...size };
   }
   const lvrPerL = (i.sigma * i.sigma * Math.sqrt(i.P)) / 4;
-  return { inRange, feeApr: feePerL / v, lvrDrag: lvrPerL / v, netApr: (feePerL - lvrPerL) / v, breakevenSigma, breakevenVolumeQuotePerYear: beVol, volumeCoverage: coverage, lvrQuotePerYearPerL: lvrPerL, feeQuotePerYearPerL: feePerL };
+  return { inRange, feeApr: feePerL / v, lvrDrag: lvrPerL / v, netApr: (feePerL - lvrPerL) / v, breakevenSigma, breakevenVolumeQuotePerYear: beVol, volumeCoverage: coverage, lvrQuotePerYearPerL: lvrPerL, feeQuotePerYearPerL: feePerL, ...size };
 }
 
 // ---------- Simulated out-of-range downtime ----------
@@ -472,15 +525,22 @@ export const DEFAULT_SCENARIOS: StressScenario[] = [
   { label: "Crash −40% & σ ×3", priceShockPct: -40, sigmaMultiplier: 3 },
 ];
 
-export function stressPlan(base: YieldInputs, horizonDays: number, scenarios: StressScenario[] = DEFAULT_SCENARIOS): StressRow[] {
+/**
+ * Stress scenarios for one range. `opts.depositUsd` (needs base.quoteUsd) sizes the position: its liquidity is fixed at the ENTRY price and kept across the price
+ * shocks (the deposit does not change when the market moves), so fees are diluted by the same ell in every scenario. `opts.downtimes` reuses Monte Carlo results
+ * computed earlier for the same (P, range, sigma, horizon): the downtime does not depend on the deposit, so a sized re-computation does not re-run the simulation.
+ * `opts.paths` caps the Monte Carlo paths per scenario.
+ */
+export function stressPlan(base: YieldInputs, horizonDays: number, scenarios: StressScenario[] = DEFAULT_SCENARIOS, opts: { depositUsd?: number; downtimes?: DowntimeResult[]; paths?: number } = {}): StressRow[] {
   const init = composition(1, base.P, base.Pa, base.Pb);
-  return scenarios.map((s) => {
+  const ell0 = base.ell !== undefined ? base.ell : ellForDeposit(opts.depositUsd ?? 0, base.quoteUsd, base.P, base.Pa, base.Pb);
+  return scenarios.map((s, k) => {
     const P = base.P * (1 + s.priceShockPct / 100);
     const sigma = base.sigma * s.sigmaMultiplier;
     const comp = composition(1, P, base.Pa, base.Pb);
     const hodl = init.base * P + init.quote;
     // Active L is held constant across scenarios (documented assumption); the shocked price changes only P and the in-range test.
-    const y = yieldModel({ ...base, P, sigma });
+    const y = yieldModel({ ...base, P, sigma, ell: ell0 }, opts.depositUsd);
     return {
       label: s.label,
       priceShockPct: s.priceShockPct,
@@ -492,7 +552,7 @@ export function stressPlan(base: YieldInputs, horizonDays: number, scenarios: St
       feeApr: y.feeApr,
       lvrDrag: y.lvrDrag,
       netApr: y.netApr,
-      downtime: simulateDowntime(P, base.Pa, base.Pb, sigma, horizonDays, 400, 7),
+      downtime: opts.downtimes?.[k] ?? simulateDowntime(P, base.Pa, base.Pb, sigma, horizonDays, opts.paths ?? 400, 7),
     };
   });
 }

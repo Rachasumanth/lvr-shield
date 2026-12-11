@@ -52,6 +52,9 @@ export async function healthResponse(req: Request) {
   if (board.consecutiveFailures >= FAIL_LIMIT) reasons.push(`board refresh failed ${board.consecutiveFailures} times in a row: ${board.lastError ?? "unknown error"}`);
   if (bg.active && board.hasBody && board.lastSuccessAt != null && Date.now() - board.lastSuccessAt > 3 * bg.intervalMs) warnings.push("board snapshot is older than three pre-warm intervals");
   if (bg.active && (sampler.lastSuccessAt == null ? Date.now() - (backgroundState().startedAt ?? Date.now()) > 5 * 60_000 : Date.now() - sampler.lastSuccessAt > 5 * 60_000)) warnings.push("fee-growth sampler has not succeeded in 5 minutes" + (sampler.lastError ? `: ${sampler.lastError}` : ""));
+  // Data quality is information, never a 503 reason: a pool with a bad flag is still served (flagged, ranked last by net yield).
+  const dq = board.dataQuality;
+  if (dq && dq.withBad > 0) warnings.push(`${dq.withBad} pool(s) have bad data-quality flags: ${dq.byPool.filter((p) => p.worst === "bad").map((p) => `${p.name} (${p.flags.join(", ")})`).join("; ")}`);
   if (store.dir === null) warnings.push("no writable state directory: fee-growth samples are kept in memory only");
   if (store.lastError) warnings.push(`state store I/O error: ${redact(store.lastError)}`);
   const probe = deep && keyConfigured ? await deepPing() : null;
@@ -69,6 +72,7 @@ export async function healthResponse(req: Request) {
       background: { enabled: bg.active, started: backgroundState().started, prewarmMinutes: bg.active ? bg.intervalMs / 60_000 : null, configuredPrewarmMinutes: prewarmMinutes() },
       sampler: { lastSuccessAgeSec: ageSec(sampler.lastSuccessAt), lastAttemptAgeSec: ageSec(sampler.lastAttemptAt), lastSlot: sampler.lastSlot, runs: sampler.runs, failures: sampler.failures, consecutiveFailures: sampler.consecutiveFailures, lastError: sampler.lastError },
       samples: { perPool, oldestAgeMin: oldest == null ? null : Math.round((Date.now() - oldest) / 60_000), stateDirSource: store.dir ? "configured" : "memory-only" },
+      dataQuality: dq ? { basis: "last board snapshot", pools: dq.pools, withBad: dq.withBad, withWarn: dq.withWarn, clean: dq.clean, byPool: dq.byPool } : null,
       board: { hasSnapshot: board.hasBody, lastRefreshAgeSec: ageSec(board.lastSuccessAt), lastAttemptAgeSec: ageSec(board.lastAttemptAt), consecutiveFailures: board.consecutiveFailures, lastError: board.lastError, lastBuildMs: board.lastBuildMs, poolsOk: board.poolsOk, poolsFailed: board.poolsFailed, refreshes: board.refreshes, info: refreshInfo() },
       upstream: {
         coingecko: probe ? { probe: "GET /ping", ok: probe.ok, status: probe.status, error: probe.error, ageSec: ageSec(probe.at) } : { probe: "last board refresh (add ?deep=1 for a live /ping)", ok: board.hasBody ? board.consecutiveFailures === 0 : null, lastError: board.lastError },

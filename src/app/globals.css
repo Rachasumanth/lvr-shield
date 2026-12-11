@@ -66,3 +66,17 @@ tr.subrow td:first-child { padding-left:26px; }
 .tablewrap { overflow-x:auto; }
 .tablewrap th, .tablewrap td { padding:8px 7px; }
 .tablewrap thead tr.cols th { white-space:normal; vertical-align:bottom; line-height:1.25; }
+
+/* data-quality badges and flagged rows */
+.dqbadges { display:flex; flex-wrap:wrap; align-items:flex-start; gap:3px; margin-top:3px; }
+h1 .dqbadges { display:inline-flex; margin:0 0 0 8px; vertical-align:middle; }
+.dqbadge { font-size:10px; line-height:1.4; padding:0 6px; border-radius:6px; border:1px solid; cursor:help; white-space:nowrap; }
+.dqbadge.warn { color:var(--model); border-color:var(--model); background:rgba(245,158,11,.08); }
+.dqbadge.bad { color:var(--bad); border-color:var(--bad); background:rgba(248,113,113,.10); font-weight:700; }
+tr.dq-bad td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
+tr.dq-bad { background:rgba(248,113,113,.045); }
+.sizebox { display:inline-flex; align-items:center; gap:6px; margin-left:12px; }
+.dilflag { color:var(--model); cursor:help; }
+.dqcard .kv div:nth-child(even) { text-align:right; }
+.dqrow { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; align-items:baseline; margin:6px 0; }
+.sizetable td, .sizetable th { padding:6px 10px; }

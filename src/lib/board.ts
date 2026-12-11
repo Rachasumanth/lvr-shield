@@ -9,6 +9,9 @@ import { loadLiquidity, LEFF_ASSUMPTION, type LiquiditySnapshot } from "./liquid
 import { referenceSeries, referenceSnapshot } from "./reference";
 import { divergenceBps, divergenceSeries, replayDowntime, seriesSigma, sigmaByRegime, sigmaSet, simulateDowntime, summarizeDivergence, yieldModel, lvrRatePerYear, valuePerL, CANDLE_SEC, ROBUST_ESTIMATOR, type ReplayResult, type RegimeKey, type RegimeSigma, type SigmaSet, type YieldResult } from "./lvr";
 import { regimeYieldTable, type RegimeYieldTable } from "./regimeYield";
+import { computeDataQuality, type DataQuality } from "./dataQuality";
+import { mcPaths } from "./params";
+import { SIZE_OPTIONS, sizedYield, type SizedYield } from "./sizing";
 import { usRegime } from "./regime";
 import { cached } from "./cache";
 import { TTL } from "./config";
@@ -74,7 +77,10 @@ export type Snapshot = {
     liquidity: LiquiditySummary; // L_now (one tick) vs L_eff (volume-weighted over the traded ticks); fees use L_eff
     /** The fee rate the model uses (f_eff): the base fee for static pools; for adaptive pools the effective fee and where it came from. */
     fee: FeeEffective;
+    /** Fee APR / LVR / net yield of an INFINITESIMAL position (the pool's L_eff is not diluted). Sized yields: see `sizeTable`. */
     yield: YieldResult;
+    /** The same range at the board's deposit sizes (SIZE_OPTIONS): fee share ell / (L_eff + ell), dilution, fee APR, net yield. Pure math on this snapshot's inputs. */
+    sizeTable: SizedYield[];
     /** Same inputs with the BASE fee only (what the board showed before adaptive fees were modeled); equals `yield` for static pools. */
     yieldAtBaseFee: YieldResult;
     lvrQuotePerDayActive: number; // sigma^2 * L * sqrt(P) / 4, per day, whole active liquidity
@@ -91,6 +97,8 @@ export type Snapshot = {
       simulatedAtReplaySigma: number | null;
     };
   };
+  /** Staleness and consistency guards for this pool's inputs (named flags with severity, reason and numbers). */
+  dataQuality: DataQuality;
   /** Fee check: [MEASURED] on-chain fee-growth delta vs [MODEL ESTIMATE] base fee x volume / L_eff over the same trailing window. */
   feeCheck: FeeCheckView;
   inspection: Inspection;
@@ -181,7 +189,7 @@ export function snapRange(cfg: PoolCfg, wp: WhirlpoolState, r: RangeSpec) {
   return { tickLower: lower, tickUpper: upper, lo, hi };
 }
 
-export type SnapshotOpts = { range?: RangeSpec; horizonDays?: number; full?: boolean };
+export type SnapshotOpts = { range?: RangeSpec; horizonDays?: number; full?: boolean; paths?: number };
 
 /** Pool-vs-reference divergence over the last 24h. Reference series are cached per coin id, so pools sharing a coin share the fetch. */
 export function divergence24h(c5: Candle[], ref1d: [number, number][]): Divergence24h {
@@ -291,18 +299,19 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
   const requested = opts.range ?? defaultRange(P);
   const snapped = snapRange(cfg, wp, requested);
   const volumeQuotePerYear = quoteUsd > 0 ? (vol24 / quoteUsd) * 365 : NaN;
-  const yin = { P, Pa: snapped.lo, Pb: snapped.hi, Lactive: L, Lfee, sigma, feeRate, protocolFeeRate: wp.protocolFeeRate, volumeQuotePerYear };
+  const yin = { P, Pa: snapped.lo, Pb: snapped.hi, Lactive: L, Lfee, sigma, feeRate, protocolFeeRate: wp.protocolFeeRate, volumeQuotePerYear, quoteUsd };
   const y = yieldModel(yin);
   const yBase = fee.adaptive ? yieldModel({ ...yin, feeRate: baseFeeRate }) : y;
   const lvrQuoteYear = lvrRatePerYear(sigma, L, P);
   const pct = ((snapped.hi - snapped.lo) / 2 / P) * 100;
   // Monte Carlo and replay share the same horizon, the same range (as ratios of the entry price) and the same robust sigma.
-  const sim = simulateDowntime(P, snapped.lo, snapped.hi, sigma, horizonDays, 600, 11);
+  const paths = opts.paths ?? mcPaths(horizonDays); // 600 for horizons up to 10 days, fewer for long ones (bounded work per request)
+  const sim = simulateDowntime(P, snapped.lo, snapped.hi, sigma, horizonDays, paths, 11);
   const replay = c1h ? replayDowntime(c1h, snapped.lo / P, snapped.hi / P, horizonDays * 86400, { toSec: Math.floor(Date.now() / 1000) }) : null;
 
   const replaySig = c1h ? seriesSigma(c1h.map((k) => [(k.t + 3600) * 1000, k.c] as [number, number]), undefined, undefined, 2 * 3600) : null;
   const replaySigma = replaySig && Number.isFinite(replaySig.sigma) ? replaySig.sigma : null;
-  const simAtReplay = replaySigma !== null ? simulateDowntime(P, snapped.lo, snapped.hi, replaySigma, horizonDays, 600, 11).outOfRangeFraction : null;
+  const simAtReplay = replaySigma !== null ? simulateDowntime(P, snapped.lo, snapped.hi, replaySigma, horizonDays, paths, 11).outOfRangeFraction : null;
 
   // divergence (measured): pool vs CoinGecko global reference; always computed so the board can show it
   const div24 = ref1d ? divergence24h(c5, ref1d) : { ...summarizeDivergence([]), sufficient: false, minSamples: MIN_DIVERGENCE_SAMPLES };
@@ -324,6 +333,7 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
     }
   }
   const divNow = ref.price ? divergenceBps(P, ref.price) : null;
+  const dataQuality = computeDataQuality({ c5, nowSec: Date.parse(core.asOf) / 1000, coingeckoPoolPrice: Number(a.base_token_price_quote_token), onchainPrice: P, volume24hUsd: vol24, tvlUsd: tvl, quoteUsd });
 
   const activeLower = Math.floor(wp.tickCurrentIndex / wp.tickSpacing) * wp.tickSpacing;
   const pL = priceFromTick(activeLower, wp.decimalsA, wp.decimalsB);
@@ -367,7 +377,8 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
       "L_eff is held constant over the horizon (no liquidity migration or competing LPs entering). LVR per unit of your own liquidity does not depend on pool liquidity.",
       `σ = ${ROBUST_ESTIMATOR}, computed from ${SIGMA_CANDLE} pool candles using real elapsed time. Missing candles are never filled: a return exists only between two grid points that both have a candle. The naive 5m σ is shown for transparency; pool microstructure noise biases it upward.`,
       "Net yield = Fee APR − Modeled LVR drag, on position value, while in range; out of range both are 0.",
-      "Range width scales fee APR and LVR drag by the same factor (both are per unit of liquidity, divided by the same position value), so it changes the size of net yield, not its sign.",
+      "Position size: a deposit D adds liquidity ell = (D ÷ quote USD) ÷ value-per-L(range) and earns the share ell ÷ (L_eff + ell) of the in-range fees, so fee per unit of your liquidity is lpFee × V ÷ (L_eff + ell) while LVR per unit stays σ² × √P ÷ 4. The headline fee APR, net yield and break-evens above are for an infinitesimal position; the size table and the board's size selector show the diluted figures. Assumes the pool's volume does not change when you deposit and that your liquidity sits on the ticks that traded.",
+      "Range width: for an infinitesimal position it scales fee APR and LVR drag by the same factor, so it changes the size of net yield, not its sign. For a finite deposit it does not: ell per dollar grows as the range narrows, so a narrower range dilutes the fee more (the planner shows fee ÷ LVR at three widths for the chosen size). On a thin pool a large deposit can turn net yield negative at a narrow range and positive at a wide one.",
       `Downtime: Monte Carlo (constant σ, 15-minute steps) and replay (actual 1h high/low history) use the same horizon and the same range relative to the entry price. Replay needs at least 10 non-overlapping windows or it is reported as insufficient history.`,
     ],
     coingeckoFields: {
@@ -419,12 +430,14 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
       liquidity: liquiditySummary(liq, quoteUsd > 0 ? vol24 / quoteUsd : NaN),
       fee,
       yield: y,
+      sizeTable: SIZE_OPTIONS.map((d) => sizedYield(yin, d, tvl)),
       yieldAtBaseFee: yBase,
       lvrQuotePerDayActive: lvrQuoteYear / 365,
       lvrUsdPerDayActive: (lvrQuoteYear / 365) * quoteUsd,
       breakevenVolumeUsdPerDay: (y.breakevenVolumeQuotePerYear / 365) * quoteUsd,
       downtime: { simulatedOutOfRange: sim.outOfRangeFraction, horizonDays, sigmaUsed: sigma, replay, replaySigma, simulatedAtReplaySigma: simAtReplay },
     },
+    dataQuality,
     feeCheck,
     inspection,
   };
@@ -433,13 +446,20 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
 // ---------- Stress planner inputs ----------
 import { stressPlan, type StressRow, type StressScenario } from "./lvr";
 
+/** Size-independent part of the planner (snapshot + Monte Carlo downtimes): cacheable per (pool, quantized range, horizon). Yields here are for an infinitesimal position. */
 export async function buildPlan(cfg: PoolCfg, range: RangeSpec, horizonDays: number, scenarios?: StressScenario[]): Promise<{ snapshot: Snapshot; rows: StressRow[] }> {
-  const snapshot = await buildSnapshot(cfg, { range, horizonDays, full: false });
-  const i = snapshot.inspection;
-  const rows = stressPlan(
-    { P: i.P, Pa: snapshot.model.range.lo, Pb: snapshot.model.range.hi, Lactive: i.Lactive_real, Lfee: i.Lfee_real, sigma: i.sigmaAnnualized, feeRate: i.feeRate, protocolFeeRate: i.protocolFeeRatePct * 100, volumeQuotePerYear: i.volumeQuotePerYear },
-    horizonDays,
-    scenarios,
-  );
+  const paths = mcPaths(horizonDays);
+  const snapshot = await buildSnapshot(cfg, { range, horizonDays, full: false, paths });
+  const rows = stressPlan(planInputs(snapshot), horizonDays, scenarios, { paths: Math.min(400, paths) });
   return { snapshot, rows };
+}
+
+export const planInputs = (snapshot: Snapshot) => {
+  const i = snapshot.inspection;
+  return { P: i.P, Pa: snapshot.model.range.lo, Pb: snapshot.model.range.hi, Lactive: i.Lactive_real, Lfee: i.Lfee_real, sigma: i.sigmaAnnualized, feeRate: i.feeRate, protocolFeeRate: Math.round(i.protocolFeeRatePct * 100), volumeQuotePerYear: i.volumeQuotePerYear, quoteUsd: i.quoteUsd };
+};
+
+/** The same scenarios for a deposit of `depositUsd`: fees diluted by the position's own liquidity; the Monte Carlo downtimes of `rows` are reused (they do not depend on size). */
+export function planRowsAtSize(snapshot: Snapshot, rows: StressRow[], horizonDays: number, depositUsd: number, scenarios?: StressScenario[]): StressRow[] {
+  return stressPlan(planInputs(snapshot), horizonDays, scenarios, { depositUsd, downtimes: rows.map((r) => r.downtime) });
 }
