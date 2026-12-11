@@ -108,7 +108,7 @@ pre { overflow-x: auto; max-width: 100%; }
   .grid2, .sidebyside { grid-template-columns: minmax(0, 1fr); }
   main table:not(.board) { display: block; overflow-x: auto; max-width: 100%; }
 }
-.kv { grid-template-columns: minmax(0, 1fr) auto; }
+.kv { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
 .kv div { min-width: 0; }
 .kv div:nth-child(even) { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
@@ -117,3 +117,7 @@ pre { overflow-x: auto; max-width: 100%; }
   .kv div:nth-child(even) { text-align: left !important; }
   .kv .full { margin-top: 6px; }
 }
+
+/* Drawer and card tables: long notes wrap instead of running off the card. */
+td.left, th.left { white-space: normal; overflow-wrap: anywhere; }
+.card table td, .card table th { overflow-wrap: anywhere; }

@@ -1,31 +1,25 @@
-# Demo script (under 3 minutes)
+# Demo script (about 2.5 minutes)
 
-Every scene is reproducible by URL and clicks on the deployed site: https://lvr-shield.100-49-174-38.sslip.io
+Every scene is reproducible on the deployed site: https://lvr-shield.100-49-174-38.sslip.io. Narration contains the two hook numbers only; yields change every minute, so read live values from the screen.
 
-The video is rendered from the same scene list (`docs/demo-scenes.json`) with Playwright for the screen capture and a generated voice. Narration contains no live numbers on purpose: yields change every minute, so read them from the screen. About 399 words of narration in total.
+The video is a screen recording of the live site with a generated voice. A browser wallet extension cannot be scripted in a headless recording, so the wallet scene uses a test wallet that stands in for Phantom or Solflare. Its address is a real public wallet that holds Orca positions. It cannot sign, and nothing is sent.
 
-| # | Scene | URL | Clicks | Narration |
+| # | Scene | Start | Actions | Narration |
 |---|---|---|---|---|
-| 1 | The problem and the badges | https://lvr-shield.100-49-174-38.sslip.io/ | Page loads on the board. Wait for the table. Scroll down slowly to the footer. | LVR Shield is a risk board for liquidity providers on Orca, on Solana. Headline fee APR hides loss versus rebalancing, the value arbitrageurs take whenever a pool lags the global price. Every number here is labelled. Measured columns come from CoinGecko and the chain. Model estimate columns are our calculations, and loss versus rebalancing is never shown as measured. |
-| 2 | Ranked by net yield | (same page) | Click the SPL pairs tab, then scroll to the SOL / USDC row and hover it. | The board is ranked by net yield, which is fee APR minus modeled drag. Take the deepest pool, SOL slash USDC. Its fee APR looks large on paper, but the modeled drag is larger, so net yield is negative. Volume coverage shows how far daily volume sits from the break-even level. |
-| 3 | Audit drawer for SOL / USDC | (same page) | From the board (SPL pairs tab) click the SOL / USDC link, open 'Formula & Inputs', scroll to the 'Naive 5m' row. | Open any pool for the audit trail. The Formula and Inputs drawer shows the price, tick bounds, active liquidity and the volatility estimator. Raw five minute returns are noisy, so we use a thirty minute subsampled estimate, and cross-check it against the CoinGecko reference series. A warning appears if the two differ by more than twenty five percent. |
-| 4 | Effective liquidity | (same page) | In the same drawer scroll to the 'Effective liquidity (fee side)' block and the stability flag below it. | Active liquidity at one tick jumps between reads, which makes fee estimates unstable. So the fee side uses an effective liquidity rebuilt from the on-chain tick arrays. The page flags any pool where the two numbers differ by more than twenty five percent. |
-| 5 | Tokenized stock regimes (NVDAx) | (same page) | Click the LVR Shield logo, the Tokenized stocks tab, then the NVDAx / USDC link. Scroll to 'Net yield by regime'. | Tokenized stocks behave differently when US markets are open. This table splits net yield between market hours and off hours plus weekend, using only timestamps and the CoinGecko multi venue reference price. It is not an exchange equity feed. Where the choice of volume window flips the sign, the page says so instead of picking one. |
-| 6 | Same pair, other fee tiers (JUP / SOL) | (same page) | Click the logo, the SPL pairs tab, then the JUP / SOL link. Scroll to 'Same pair, other pools / fee tiers' and wait for the table. | The same pair is a different bet in a different fee tier. This table compares the other Orca pools for the pair, and marks thin pools as unreliable rather than ranking them. |
-| 7 | Build and simulate the Orca transaction | (same page) | Click the logo, then the SOL / USDC link, scroll to the staging panel, click 'Simulate as funded public wallet (demo)', wait for the result, scroll to decoded instructions and logs. | When you want to act, we build the real Orca open position transaction from your range. This simulation runs server side on mainnet, as a funded public wallet, read only. It succeeds, and shows the decoded instructions and the Orca program logs. With your own wallet, signing happens only in your wallet, only when you click, and only when your balances cover it. |
-| 8 | Wallet connect | (same page) | Scroll to the top, click 'Connect wallet' to show the wallet list, then press Escape to close it. | Phantom, Solflare and other Wallet Standard wallets connect here. Nothing is ever sent automatically, and we never hold keys. |
-| 9 | Close | (same page) | Click the logo to return to the board. | LVR Shield. The numbers are sourced, the model is transparent, and the risk is visible. Powered by CoinGecko. |
+| 1 | Hook and who it is for | (same page) | Title card: SOL / USDC fee APR against net yield after LVR, at the default $5K deposit. | On Orca, SOL slash USDC shows liquidity providers a fee APR of 142 percent. After loss versus rebalancing, our model puts the net yield at minus 236 percent. LVR Shield is a risk board for Orca liquidity providers, built on CoinGecko data and live Solana state. |
+| 2 | Board ranked by net yield | https://lvr-shield.100-49-174-38.sslip.io/ | Open the board. Wait for the table. The page zooms into the table. | The board ranks fifteen Orca pools by net yield at a deposit size you choose. Every column is labelled measured or model estimate. Pools with data quality problems are ranked last, never hidden. |
+| 3 | Deposit size changes the ranking | (same page) | Pick $50K in the Position size selector and watch the ranking and the Dilution column. | Change the deposit to fifty thousand dollars and the ranking changes. A small pool cannot take a large deposit without diluting its own fees, so pools that look best for a thousand dollars drop down the list. |
+| 4 | Measured on chain against modeled | (same page) | Click the SOL / USDC link. Scroll to the 'Fee check: measured on-chain vs modeled' card. | To check the model against the chain, the pool page compares the fee growth recorded on chain with the fee our model predicts for the same window. On a static pool, a ratio near one means the liquidity reconstruction holds. Short windows are labelled as short. |
+| 5 | Adaptive-fee pools (NVDAx) | (same page) | Click the logo, the Tokenized stocks tab, then NVDAx / USDC. Scroll to 'Projected net yield'. | Tokenized stock pools on Orca use adaptive fees. The fee stored in the pool account is only the base fee. The model uses the effective fee, and the page shows what the net yield would be with the base fee alone, so you can see how much the correction matters. |
+| 6 | Audit drawer | (same page) | Open 'Formula & Inputs' and scroll to the volatility estimators. | Every input is auditable. The volatility estimator is named and cross-checked against the CoinGecko reference series, and the noisy five minute figure is shown only for transparency. |
+| 7 | Same pair, other fee tiers | (same page) | Click the logo, the SPL pairs tab, the SOL / USDC link, and scroll to 'Same pair, other pools / fee tiers'. | The same pair is a different bet in a different fee tier. Siblings are found by deriving the Whirlpool addresses on chain, and pools CoinGecko does not index are shown without an invented volume. |
+| 8 | Wallet connected: positions and a simulated close | (same page) | Click the logo. The page lists the connected wallet's Orca positions. Click 'Stage close' on the JUP / SOL position and wait for the simulation. | Connect a wallet and the app lists its Orca positions with state, fees and modeled yield. Stage close builds the real transaction and simulates it on mainnet with the wallet as fee payer. In this recording a test wallet that holds real positions stands in for a browser extension, so it cannot sign, and nothing is sent. |
+| 9 | Close | (same page) | Click the logo to return to the board. | LVR Shield. The numbers are sourced, the model is auditable, and the risk is visible. Powered by CoinGecko. |
 
-## Re-record
+## What the scenes show
 
-```bash
-node ~/manager/video/make-video.mjs docs/demo-scenes.json demo.mp4
-```
-
-The wallet scene only opens the wallet list: the demo machine has no wallet extension and no funds, so no transaction is signed or sent in the video. The simulation scene runs as a funded public wallet and is labelled that way on screen.
-
-## Checklist before publishing
-
-- Board shows 15 pools, `errors` empty.
-- Simulation scene shows `err: null` and Orca program logs.
-- Upload the MP4 to YouTube, Loom or X and put the link in `docs/SUBMISSION.md` at `<DEMO_VIDEO_URL>`.
+- The hook number comes from the live board at the default $5K deposit.
+- The size selector changes the ranking: thin pools lose yield as the deposit grows.
+- The fee-check card puts the fee growth the chain recorded next to the model's prediction for the same window.
+- The adaptive-fee scene shows the base fee against the effective fee used by the model.
+- The positions scene is a read-only listing plus a server-side simulation of closing a real position.

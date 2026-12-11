@@ -8,112 +8,117 @@
  "colorScheme": "dark",
  "warmup": [
   "https://lvr-shield.100-49-174-38.sslip.io/api/pools",
-  "https://lvr-shield.100-49-174-38.sslip.io/api/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE",
-  "https://lvr-shield.100-49-174-38.sslip.io/api/pools/6R4r93V5fcMzc13CL2enEepDSYcr4Qx3ptZBDwudTXCo",
-  "https://lvr-shield.100-49-174-38.sslip.io/api/pools/C1MgLojNLWBKADvu9BHdtgzz1oZX4dZ5zGdGcgvvW8Wz",
-  "https://lvr-shield.100-49-174-38.sslip.io/api/pools/C1MgLojNLWBKADvu9BHdtgzz1oZX4dZ5zGdGcgvvW8Wz/compare",
-  "https://lvr-shield.100-49-174-38.sslip.io/"
+  "https://lvr-shield.100-49-174-38.sslip.io/api/positions?owner=3st6tZR4gsThWhfvJ15CMVbJ86Su96FzjNMpzzYCmvEv"
  ],
  "scenes": [
   {
-   "narration": "LVR Shield is a risk board for liquidity providers on Orca, on Solana. Headline fee APR hides loss versus rebalancing, the value arbitrageurs take whenever a pool lags the global price. Every number here is labelled. Measured columns come from CoinGecko and the chain. Model estimate columns are our calculations, and loss versus rebalancing is never shown as measured.",
+   "narration": "On Orca, SOL slash USDC shows liquidity providers a fee APR of 142 percent. After loss versus rebalancing, our model puts the net yield at minus 236 percent. LVR Shield is a risk board for Orca liquidity providers, built on CoinGecko data and live Solana state.",
    "actions": [
     {
-     "waitFor": "table tbody tr"
-    },
-    {
-     "wait": 1500
-    },
-    {
-     "hover": "span.badge.measured"
-    },
-    {
-     "wait": 1200
-    },
-    {
-     "hover": "span.badge.model"
+     "html": "<html><body style=\"margin:0;background:#0b1220;color:#e6edf7;font-family:Inter,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center\">\n<div><div style=\"font-size:26px;opacity:.7;letter-spacing:.08em\">LVR SHIELD</div>\n<div style=\"font-size:64px;font-weight:700;margin:18px 0\">SOL / USDC on Orca</div>\n<div style=\"font-size:44px\">Advertised fee APR <b style=\"color:#2dd4bf\">142%</b></div>\n<div style=\"font-size:44px;margin-top:8px\">Net of loss versus rebalancing <b style=\"color:#f87171\">minus 236%</b></div>\n<div style=\"font-size:24px;opacity:.75;margin-top:34px\">A risk board for Orca liquidity providers deciding where to put capital</div>\n<div style=\"font-size:18px;opacity:.55;margin-top:14px\">Powered by CoinGecko \u00b7 model estimate at a $5K deposit \u00b7 live data</div></div></body></html>"
     },
     {
      "wait": 800
     }
    ],
-   "minSeconds": 6,
-   "goto": "https://lvr-shield.100-49-174-38.sslip.io/"
+   "minSeconds": 12
   },
   {
-   "narration": "The board is ranked by net yield, which is fee APR minus modeled drag. Take the deepest pool, SOL slash USDC. Its fee APR looks large on paper, but the modeled drag is larger, so net yield is negative. Volume coverage shows how far daily volume sits from the break-even level.",
+   "narration": "The board ranks fifteen Orca pools by net yield at a deposit size you choose. Every column is labelled measured or model estimate. Pools with data quality problems are ranked last, never hidden.",
    "actions": [
     {
-     "click": "button:has-text('SPL pairs')"
-    },
-    {
-     "wait": 900
-    },
-    {
-     "scrollTo": "tr:has-text('SOL / USDC')"
-    },
-    {
-     "hover": "tr:has-text('SOL / USDC')"
+     "waitFor": "table.board tbody tr"
     },
     {
      "wait": 1500
+    },
+    {
+     "zoom": [
+      "table.board",
+      1.15
+     ]
+    },
+    {
+     "wait": 2500
+    },
+    {
+     "unzoom": 1
     }
    ],
-   "minSeconds": 6
+   "minSeconds": 11,
+   "goto": "https://lvr-shield.100-49-174-38.sslip.io/"
   },
   {
-   "narration": "Open any pool for the audit trail. The Formula and Inputs drawer shows the price, tick bounds, active liquidity and the volatility estimator. Raw five minute returns are noisy, so we use a thirty minute subsampled estimate, and cross-check it against the CoinGecko reference series. A warning appears if the two differ by more than twenty five percent.",
+   "narration": "Change the deposit to fifty thousand dollars and the ranking changes. A small pool cannot take a large deposit without diluting its own fees, so pools that look best for a thousand dollars drop down the list.",
+   "actions": [
+    {
+     "select": [
+      "select[aria-label='Position size in USD']",
+      "50000"
+     ]
+    },
+    {
+     "wait": 2500
+    },
+    {
+     "zoom": [
+      "table.board",
+      1.15
+     ]
+    },
+    {
+     "wait": 3500
+    },
+    {
+     "unzoom": 1
+    },
+    {
+     "select": [
+      "select[aria-label='Position size in USD']",
+      "5000"
+     ]
+    }
+   ],
+   "minSeconds": 12
+  },
+  {
+   "narration": "To check the model against the chain, the pool page compares the fee growth recorded on chain with the fee our model predicts for the same window. On a static pool, a ratio near one means the liquidity reconstruction holds. Short windows are labelled as short.",
    "actions": [
     {
      "click": "a:has-text('SOL / USDC')"
     },
     {
-     "waitFor": "summary:has-text('Formula')"
+     "waitFor": "[data-testid=fee-check]"
+    },
+    {
+     "scrollTo": "[data-testid=fee-check]"
     },
     {
      "wait": 1200
     },
     {
-     "click": "summary:has-text('Formula')"
+     "zoom": [
+      "[data-testid=fee-check]",
+      1.1
+     ]
     },
     {
-     "wait": 1200
+     "wait": 5500
     },
     {
-     "scrollTo": "text=Naive 5m"
-    },
-    {
-     "wait": 4500
+     "unzoom": 1
     }
    ],
-   "minSeconds": 6
+   "minSeconds": 15
   },
   {
-   "narration": "Active liquidity at one tick jumps between reads, which makes fee estimates unstable. So the fee side uses an effective liquidity rebuilt from the on-chain tick arrays. The page flags any pool where the two numbers differ by more than twenty five percent.",
-   "actions": [
-    {
-     "scrollTo": "text=Effective liquidity (fee side)"
-    },
-    {
-     "wait": 4000
-    },
-    {
-     "scroll": 300
-    },
-    {
-     "wait": 3500
-    }
-   ],
-   "minSeconds": 6
-  },
-  {
-   "narration": "Tokenized stocks behave differently when US markets are open. This table splits net yield between market hours and off hours plus weekend, using only timestamps and the CoinGecko multi venue reference price. It is not an exchange equity feed. Where the choice of volume window flips the sign, the page says so instead of picking one.",
+   "narration": "Tokenized stock pools on Orca use adaptive fees. The fee stored in the pool account is only the base fee. The model uses the effective fee, and the page shows what the net yield would be with the base fee alone, so you can see how much the correction matters.",
    "actions": [
     {
      "click": "a.brand"
     },
     {
-     "waitFor": "table tbody tr"
+     "waitFor": "table.board tbody tr"
     },
     {
      "click": "button:has-text('Tokenized stocks')"
@@ -122,133 +127,118 @@
      "click": "a:has-text('NVDAx / USDC')"
     },
     {
-     "waitFor": "text=Net yield by regime"
+     "waitFor": "text=Projected net yield"
     },
     {
-     "scrollTo": "text=Net yield by regime"
-    },
-    {
-     "wait": 4500
-    },
-    {
-     "scroll": 300
-    },
-    {
-     "wait": 3500
-    }
-   ],
-   "minSeconds": 6
-  },
-  {
-   "narration": "The same pair is a different bet in a different fee tier. This table compares the other Orca pools for the pair, and marks thin pools as unreliable rather than ranking them.",
-   "actions": [
-    {
-     "click": "a.brand"
-    },
-    {
-     "waitFor": "table tbody tr"
-    },
-    {
-     "click": "button:has-text('SPL pairs')"
-    },
-    {
-     "click": "a:has-text('JUP / SOL')"
-    },
-    {
-     "waitFor": "th:has-text('Fee tier (on-chain)')"
-    },
-    {
-     "scrollTo": "text=Same pair, other pools"
-    },
-    {
-     "wait": 5000
-    }
-   ],
-   "minSeconds": 6
-  },
-  {
-   "narration": "When you want to act, we build the real Orca open position transaction from your range. This simulation runs server side on mainnet, as a funded public wallet, read only. It succeeds, and shows the decoded instructions and the Orca program logs. With your own wallet, signing happens only in your wallet, only when you click, and only when your balances cover it.",
-   "actions": [
-    {
-     "click": "a.brand"
-    },
-    {
-     "waitFor": "table tbody tr"
-    },
-    {
-     "click": "a:has-text('SOL / USDC')"
-    },
-    {
-     "waitFor": "[data-testid=stage-panel]"
-    },
-    {
-     "scrollTo": "[data-testid=stage-panel]"
+     "scrollTo": "text=Projected net yield"
     },
     {
      "wait": 1200
     },
     {
-     "click": "[data-testid=simulate-demo]"
+     "zoom": [
+      "text=Projected net yield",
+      1.15
+     ]
     },
     {
-     "waitFor": "[data-testid=sim-result]"
+     "wait": 5500
     },
     {
-     "wait": 2500
-    },
-    {
-     "scrollTo": "[data-testid=decoded-ix]"
-    },
-    {
-     "wait": 3000
-    },
-    {
-     "scroll": 350
-    },
-    {
-     "wait": 2500
+     "unzoom": 1
     }
    ],
-   "minSeconds": 6
+   "minSeconds": 15
   },
   {
-   "narration": "Phantom, Solflare and other Wallet Standard wallets connect here. Nothing is ever sent automatically, and we never hold keys.",
+   "narration": "Every input is auditable. The volatility estimator is named and cross-checked against the CoinGecko reference series, and the noisy five minute figure is shown only for transparency.",
    "actions": [
     {
-     "scroll": -6000
+     "click": "summary:has-text('Formula')"
     },
     {
-     "wait": 800
+     "wait": 900
     },
     {
-     "click": "[data-testid=connect-wallet]"
+     "scrollTo": "text=Naive 5m"
     },
     {
-     "wait": 3000
-    },
-    {
-     "press": "Escape"
-    },
-    {
-     "wait": 600
+     "wait": 4500
     }
    ],
-   "minSeconds": 6
+   "minSeconds": 11
   },
   {
-   "narration": "LVR Shield. The numbers are sourced, the model is transparent, and the risk is visible. Powered by CoinGecko.",
+   "narration": "The same pair is a different bet in a different fee tier. Siblings are found by deriving the Whirlpool addresses on chain, and pools CoinGecko does not index are shown without an invented volume.",
    "actions": [
     {
      "click": "a.brand"
     },
     {
-     "waitFor": "table tbody tr"
+     "waitFor": "table.board tbody tr"
+    },
+    {
+     "click": "button:has-text('SPL pairs')"
+    },
+    {
+     "click": "a:has-text('SOL / USDC')"
+    },
+    {
+     "waitFor": "text=Same pair, other pools"
+    },
+    {
+     "scrollTo": "text=Same pair, other pools"
+    },
+    {
+     "wait": 6000
+    }
+   ],
+   "minSeconds": 12
+  },
+  {
+   "narration": "Connect a wallet and the app lists its Orca positions with state, fees and modeled yield. Stage close builds the real transaction and simulates it on mainnet with the wallet as fee payer. In this recording a test wallet that holds real positions stands in for a browser extension, so it cannot sign, and nothing is sent.",
+   "actions": [
+    {
+     "click": "a.brand"
+    },
+    {
+     "waitFor": "[data-testid=positions-summary]"
+    },
+    {
+     "scrollTo": "[data-testid=my-positions]"
+    },
+    {
+     "wait": 2500
+    },
+    {
+     "click": "[data-testid=position-row]:has-text('JUP / SOL') [data-testid=stage-close], [data-testid=position-card]:has-text('JUP / SOL') [data-testid=stage-close]"
+    },
+    {
+     "waitFor": "[data-testid=sim-result]"
+    },
+    {
+     "scrollTo": "[data-testid=close-flow]"
+    },
+    {
+     "wait": 5000
+    }
+   ],
+   "minSeconds": 20
+  },
+  {
+   "narration": "LVR Shield. The numbers are sourced, the model is auditable, and the risk is visible. Powered by CoinGecko.",
+   "actions": [
+    {
+     "click": "a.brand"
+    },
+    {
+     "waitFor": "table.board tbody tr"
     },
     {
      "wait": 2500
     }
    ],
-   "minSeconds": 6
+   "minSeconds": 7
   }
  ]
 }
