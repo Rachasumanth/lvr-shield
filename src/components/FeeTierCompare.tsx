@@ -4,6 +4,7 @@ import type { Compare } from "@/lib/compare";
 import { mult, pct, pct0, pctOrInsufficient, sci, usd } from "@/lib/format";
 import { Measured, Model } from "./Badges";
 
+const THIN_VOLUME_USD = 10_000;
 const cls = (x: number) => (!Number.isFinite(x) ? "" : x >= 0 ? "pos" : "neg");
 
 export default function FeeTierCompare({ address }: { address: string }) {
@@ -59,11 +60,14 @@ export default function FeeTierCompare({ address }: { address: string }) {
               </tr>
             </thead>
             <tbody>
-              {data.rows.map((r) => (
-                <tr key={r.address}>
+              {data.rows.map((r) => {
+                const thin = !(r.volume24hUsd >= THIN_VOLUME_USD);
+                return (
+                <tr key={r.address} style={thin ? { opacity: 0.6 } : undefined}>
                   <td>
                     {r.curated && !r.isSelf ? <a href={`/pool/${r.address}`}>{r.name}</a> : r.name} <span className="muted small">{r.address.slice(0, 4)}…{r.address.slice(-4)}</span> {r.isSelf && <span className="pill">this pool</span>}
                     {!r.curated && <span className="pill" title="Not in the curated list: read-only comparison, no staging offered">read-only</span>}
+                    {thin && <span className="pill" title={`24h volume is under ${usd(THIN_VOLUME_USD)}. Fee APR scales with a tiny volume sample, so this estimate is unreliable.`}>thin: unreliable</span>}
                   </td>
                   <td className="sepm">{usd(r.tvlUsd)}</td>
                   <td>{usd(r.volume24hUsd)}</td>
@@ -81,11 +85,12 @@ export default function FeeTierCompare({ address }: { address: string }) {
                   <td className={Number.isFinite(r.volumeCoverage) ? (r.volumeCoverage >= 1 ? "pos" : "neg") : ""}>{mult(r.volumeCoverage)}</td>
                   <td>{pct0(r.rangePct, 1)}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
           <p className="muted small">
-            <Measured /> columns: CoinGecko pool TVL and 24h volume; fee tier read from each Whirlpool account on-chain (CoinGecko lists no fee tier for Orca pools). <Model /> columns use each pool's own active liquidity, fee tier and 24h volume at the same default ±{data.rangePct}% range (snapped to its tick spacing), so rows are directly comparable. σ is each pool's own robust σ from its 5m candles; † marks a row that fell back to this pool's σ because its own candles had too few returns. Siblings are discovered in the top {data.scanned.poolsSeen} {data.scanned.tokenSymbol} pools CoinGecko lists ({data.scanned.pages} page{data.scanned.pages === 1 ? "" : "s"}), so very small pools may not appear. Siblings outside the curated list are read-only here.
+            <Measured /> columns: CoinGecko pool TVL and 24h volume; fee tier read from each Whirlpool account on-chain (CoinGecko lists no fee tier for Orca pools). <Model /> columns use each pool's own active liquidity, fee tier and 24h volume at the same default ±{data.rangePct}% range (snapped to its tick spacing), so rows are directly comparable. σ is each pool's own robust σ from its 5m candles; † marks a row that fell back to this pool's σ because its own candles had too few returns. Siblings are discovered in the top {data.scanned.poolsSeen} {data.scanned.tokenSymbol} pools CoinGecko lists ({data.scanned.pages} page{data.scanned.pages === 1 ? "" : "s"}), so very small pools may not appear. Siblings outside the curated list are read-only here. Rows with under {usd(THIN_VOLUME_USD)} of 24h volume are dimmed and marked "thin": a few dollars of volume cannot support a yield estimate.
           </p>
           {data.skipped.length > 0 && <p className="muted small">Skipped: {data.skipped.map((s) => `${s.address.slice(0, 6)}… (${s.reason})`).join("; ")}</p>}
         </>

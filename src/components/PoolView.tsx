@@ -136,7 +136,7 @@ export default function PoolView({ address }: { address: string }) {
             <div className={Number.isFinite(md.yield.volumeCoverage) ? (md.yield.volumeCoverage >= 1 ? "pos" : "neg") : ""}>{mult(md.yield.volumeCoverage)}</div>
             <div>Active-liquidity LVR per day</div>
             <div>
-              {usd(md.lvrUsdPerDayActive)} ({sci(md.lvrQuotePerDayActive)} {q})
+              {usd(md.lvrUsdPerDayActive)} per day, if all active liquidity were one position
             </div>
           </div>
           {!md.yield.inRange && <div className="warn small">This range does not contain the current price: modeled fees and LVR are both 0.</div>}

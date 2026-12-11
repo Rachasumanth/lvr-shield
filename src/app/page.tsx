@@ -5,11 +5,19 @@ import { divergenceCell, divergenceTip, mult, pct, pct0, pctOrInsufficient, usd 
 
 type Board = { asOf: string; poolsVerifiedAt: string; pools: Snapshot[]; errors: { name: string; error: string }[] };
 type Filter = "all" | "spl" | "tokenized-stock";
+type SortKey = "net" | "coverage" | "tvl" | "volume";
+const SORTS: Record<SortKey, { label: string; get: (p: Snapshot) => number }> = {
+  net: { label: "Net yield (high to low)", get: (p) => p.model.yield.netApr },
+  coverage: { label: "Volume coverage (high to low)", get: (p) => p.model.yield.volumeCoverage },
+  tvl: { label: "TVL (high to low)", get: (p) => p.measured.tvlUsd },
+  volume: { label: "24h volume (high to low)", get: (p) => p.measured.volume24hUsd },
+};
 
 export default function Home() {
   const [data, setData] = useState<Board | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<SortKey>("net");
 
   useEffect(() => {
     let alive = true;
@@ -34,7 +42,11 @@ export default function Home() {
     };
   }, []);
 
-  const rows = (data?.pools ?? []).filter((p) => filter === "all" || p.category === filter);
+  const key = (p: Snapshot) => {
+    const v = SORTS[sort].get(p);
+    return Number.isFinite(v) ? v : -Infinity; // pools with no estimate sort last
+  };
+  const rows = (data?.pools ?? []).filter((p) => filter === "all" || p.category === filter).sort((a, b) => key(b) - key(a));
   const cls = (x: number) => (!Number.isFinite(x) ? "" : x >= 0 ? "pos" : "neg");
 
   return (
@@ -49,6 +61,16 @@ export default function Home() {
             {f === "all" ? "All" : f === "spl" ? "SPL pairs" : "Tokenized stocks"}
           </button>
         ))}
+        <label className="muted small" style={{ marginLeft: 12 }}>
+          Rank by{" "}
+          <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="Rank pools by">
+            {(Object.keys(SORTS) as SortKey[]).map((k) => (
+              <option key={k} value={k}>
+                {SORTS[k].label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
       {err && <div className="err">Failed to load: {err}</div>}
       {!data && !err && <p className="muted">Loading live pool state (first load can take ~10s while caches warm)…</p>}
