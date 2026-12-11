@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Snapshot } from "@/lib/board";
 import type { StressRow } from "@/lib/lvr";
-import { bps, divergenceCell, divergenceTip, mult, num2, pct, pct0, pctOrInsufficient, price, sci, usd } from "@/lib/format";
+import { bps, divergenceCell, divergenceTip, liqFlagText, liqTip, mult, num2, pct, pct0, pctOrInsufficient, price, sci, usd } from "@/lib/format";
 import type { RegimeYieldRow } from "@/lib/regimeYield";
 import { Measured, Model } from "./Badges";
 import StagePanel from "./StagePanel";
@@ -66,7 +66,7 @@ export default function PoolView({ address }: { address: string }) {
         {snap.name} {snap.category === "tokenized-stock" && <span className="pill">tokenized stock</span>}
       </h1>
       <p className="muted small">
-        <code>{snap.address}</code> · Orca Whirlpool · as of {new Date(snap.asOf).toLocaleTimeString()}
+        <code>{snap.address}</code> · Orca Whirlpool · as of {new Date(snap.asOf).toLocaleTimeString()} · on-chain slot {snap.model.liquidity.slot} · same snapshot as the board while it is cached (60s)
       </p>
       {err && <div className="err">{err}</div>}
 
@@ -120,8 +120,15 @@ export default function PoolView({ address }: { address: string }) {
             </div>
             <div>Estimated LVR drag (annualized, % of position)</div>
             <div>{pct(md.yield.lvrDrag)}</div>
-            <div>Modeled fee APR (in range)</div>
-            <div>{pct(md.yield.feeApr)}</div>
+            <div title={liqTip(md.liquidity)}>Modeled fee APR (in range, effective L)</div>
+            <div title={liqTip(md.liquidity)}>
+              {md.liquidity.status === "ok" ? pct(md.yield.feeApr) : "insufficient liquidity data"}
+              {md.liquidity.flagged && <span className="warnmark liqflag"> ⚠L</span>}
+            </div>
+            <div>Liquidity: effective L_eff (24h traded ticks) / one-tick L_now</div>
+            <div>
+              {md.liquidity.status === "ok" ? `${sci(md.liquidity.Leff)} / ${sci(md.liquidity.Lnow)} (×${md.liquidity.ratio.toFixed(2)})` : `n/a / ${sci(md.liquidity.Lnow)}`}
+            </div>
             <div>
               <b>Projected net yield (Fee APR − Modeled LVR)</b>
             </div>
@@ -140,6 +147,8 @@ export default function PoolView({ address }: { address: string }) {
             </div>
           </div>
           {!md.yield.inRange && <div className="warn small">This range does not contain the current price: modeled fees and LVR are both 0.</div>}
+          {md.liquidity.status !== "ok" && <div className="warn small">{md.liquidity.reason}. The fee side needs the effective liquidity, so fee APR, net yield and break-even volume are not shown; LVR drag does not depend on pool liquidity and is still shown.</div>}
+          {md.liquidity.flagged && <div className="sigma-warn small">⚠ {liqFlagText(md.liquidity)}</div>}
           {md.sigmaInfo.flagged && (
             <div className="sigma-warn small">
               ⚠ Robust σ ({pctOrInsufficient(md.sigmaInfo.robust, 0)}) differs from the CoinGecko reference-series σ ({pctOrInsufficient(md.sigmaInfo.reference, 0)}) by {md.sigmaInfo.robustVsReferencePct?.toFixed(0)}% over the same window (threshold 25%). The pool price may be noisier, staler or moving differently than the global reference; treat LVR figures with extra caution.
@@ -170,8 +179,10 @@ export default function PoolView({ address }: { address: string }) {
             <div>
               <code>{ins.Lactive_raw}</code>
             </div>
-            <div>Active L (real units)</div>
+            <div>Active L at the current tick, L_now (real units; shown, never used for fees)</div>
             <div>{sci(ins.Lactive_real)}</div>
+            <div>Effective L, L_eff (real units; used for fees)</div>
+            <div>{md.liquidity.status === "ok" ? sci(ins.Lfee_real) : "insufficient liquidity data"}</div>
             <div>Active tick / spacing</div>
             <div>
               {ins.activeTick} / {ins.tickSpacing}
@@ -202,6 +213,7 @@ export default function PoolView({ address }: { address: string }) {
             <div>{sci(ins.volumeQuotePerYear)}</div>
           </div>
           <SigmaTable snap={snap} />
+          <LiquidityTable snap={snap} />
           <BreakevenAlgebra snap={snap} />
           <h4>Assumptions</h4>
           <ul>
@@ -284,6 +296,59 @@ function SigmaTable({ snap }: { snap: Snapshot }) {
   );
 }
 
+function LiquidityTable({ snap }: { snap: Snapshot }) {
+  const l = snap.model.liquidity;
+  const pr = l.profile;
+  const dir = (x: { ticks: number; pricePct: number; LafterPct: number } | null) => (x ? `${x.ticks} ticks (${x.pricePct.toFixed(2)}% in price): L ${x.LafterPct >= 0 ? "+" : ""}${x.LafterPct.toFixed(1)}%` : "none in the fetched window");
+  const candleVol = l.window.volumeQuote;
+  return (
+    <>
+      <h4>
+        Effective liquidity (fee side) <Model>MODEL INPUT</Model>
+      </h4>
+      <p className="small">
+        The pool account stores the liquidity at ONE tick (L_now). It changes every time the price crosses an initialized tick, so fee APR computed from it jumps between reads. Instead the tick arrays are read in the same RPC call (same slot as L_now) and L(tick) is rebuilt by walking liquidityNet outward from the current tick (add when crossing up, subtract when crossing down). For each 5-minute candle of the last 24h, the liquidity over the ticks between its low and high is averaged harmonically (fee per unit liquidity is fee × dV ÷ L(p)), and L_eff = Σ volume ÷ Σ (volume ÷ L<sub>candle</sub>), the single L that reproduces the same fee per unit liquidity. Volume inside a candle is assumed spread evenly over its ticks.
+      </p>
+      <p className="small">
+        <b>Assumption:</b> today's liquidity distribution is assumed to equal the distribution that was present over the last 24h.
+      </p>
+      <div className="kv">
+        <div>Status</div>
+        <div>{l.status === "ok" ? "ok" : l.reason}</div>
+        <div>On-chain read (pool account + tick arrays, one getMultipleAccounts)</div>
+        <div>
+          slot {l.slot}, {l.asOf.slice(0, 19).replace("T", " ")} UTC
+        </div>
+        <div>L_now (one tick) / L_eff (24h) / ratio</div>
+        <div>
+          {sci(l.Lnow)} / {l.status === "ok" ? sci(l.Leff) : "n/a"} / {l.status === "ok" ? l.ratio.toFixed(3) : "n/a"}
+        </div>
+        <div>Stability flag (|L_eff ÷ L_now − 1| &gt; {(l.threshold * 100).toFixed(0)}%)</div>
+        <div className={l.flagged ? "neg" : ""}>{l.status !== "ok" ? "n/a" : l.flagged ? `FLAGGED: one-tick L would ${l.misstatementPct != null && l.misstatementPct >= 0 ? "overstate" : "understate"} fee APR by ${Math.abs(l.misstatementPct ?? 0).toFixed(0)}%` : `stable (one-tick L would be off by ${Math.abs(l.misstatementPct ?? 0).toFixed(0)}%)`}</div>
+        <div>Candles with volume (24h) used / total</div>
+        <div>
+          {l.window.candlesUsed} / {l.window.candles} ({(l.window.volumeUsedShare * 100).toFixed(0)}% of volume)
+        </div>
+        <div>24h volume: sum of 5m candles / CoinGecko pool h24 (quote units)</div>
+        <div>
+          {sci(candleVol)} / {sci(l.poolVolume24hQuote)} (the fee side uses the CoinGecko h24 figure; the candles only give L_eff)
+        </div>
+        <div>Tick arrays fetched / existing / initialized ticks</div>
+        <div>
+          {pr.arraysRequested} / {pr.arraysExisting} / {pr.initializedTicks}
+          {pr.truncated ? " (window capped)" : ""}; uninitialized arrays hold no ticks, L is unchanged across them
+        </div>
+        <div>Traded tick span (24h) and L range over it</div>
+        <div>{pr.spanTicks && pr.spanMinL != null && pr.spanMaxL != null ? `${pr.spanTicks.lo} … ${pr.spanTicks.hi}; L from ${sci(pr.spanMinL)} to ${sci(pr.spanMaxL)}` : "n/a"}</div>
+        <div>Next initialized tick above / below the current tick</div>
+        <div>
+          up {dir(pr.up)}; down {dir(pr.down)}
+        </div>
+      </div>
+    </>
+  );
+}
+
 function BreakevenAlgebra({ snap }: { snap: Snapshot }) {
   const ins = snap.inspection;
   const md = snap.model;
@@ -295,14 +360,15 @@ function BreakevenAlgebra({ snap }: { snap: Snapshot }) {
         Break-even volume algebra <Model />
       </h4>
       <div className="algebra">
-        {`fee income per unit liquidity  = lpFee · V / L           (V = quote-token volume per year)
-LVR per unit liquidity         = σ² · √P / 4
-net yield = 0  ⇒  lpFee · V* / L = σ² · √P / 4
-              ⇒  V* = σ² · L · √P / (4 · lpFee)       (range width cancels: both sides are per unit liquidity)
+        {`fee income per unit liquidity  = lpFee · V / L_eff       (V = quote-token volume per year; L_eff = effective liquidity, see above)
+LVR per unit liquidity         = σ² · √P / 4                (does not depend on pool liquidity)
+net yield = 0  ⇒  lpFee · V* / L_eff = σ² · √P / 4
+              ⇒  V* = σ² · L_eff · √P / (4 · lpFee) = V · (LVR per L) ÷ (fee per L)   (range width cancels: both sides are per unit liquidity)
 lpFee = feeRate · (1 − protocol share) = ${num2(ins.feeRate * 100, 4)}% · (1 − ${num2(ins.protocolFeeRatePct, 1)}%) = ${num2(ins.lpFeeRate * 100, 5)}%
-V* = ${num2(sig2, 4)} · ${sci(ins.Lactive_real)} · √${price(ins.P)} / (4 · ${num2(ins.lpFeeRate, 6)}) = ${sci(ins.breakevenVolumeQuotePerYear)} ${q}/yr
+V* = ${num2(sig2, 4)} · ${sci(ins.Lfee_real)} · √${price(ins.P)} / (4 · ${num2(ins.lpFeeRate, 6)}) = ${sci(ins.breakevenVolumeQuotePerYear)} ${q}/yr
 V* per day = V* ÷ 365 × ${q} USD ${num2(ins.quoteUsd, 4)} = ${usd(md.breakevenVolumeUsdPerDay)}/day
-volume coverage = actual 24h volume ÷ V* = ${usd(snap.measured.volume24hUsd)} ÷ ${usd(md.breakevenVolumeUsdPerDay)} = ${mult(md.yield.volumeCoverage)}  (equals fee APR ÷ LVR drag)`}
+volume coverage = actual 24h volume ÷ V* = ${usd(snap.measured.volume24hUsd)} ÷ ${usd(md.breakevenVolumeUsdPerDay)} = ${mult(md.yield.volumeCoverage)}  (equals fee APR ÷ LVR drag exactly)
+(one-tick L_now = ${sci(ins.Lactive_real)} is NOT used here: with it V* would be ${Number.isFinite(md.liquidity.Leff) ? `${((ins.Lactive_real / md.liquidity.Leff - 1) * 100).toFixed(0)}% ${ins.Lactive_real >= md.liquidity.Leff ? "higher" : "lower"}` : "n/a"} and would change with every tick crossing)`}
       </div>
     </>
   );
@@ -368,7 +434,10 @@ function RegimeCard({ snap }: { snap: Snapshot }) {
           <td>
             {usd(r.volumeUsdPerDay)} <span className="muted small">({fmtN(r.volumeCandles)} candles)</span>
           </td>
-          <td>{pct(r.feeApr)}</td>
+          <td title={r.lSource === "one-tick" ? `One-tick L used for this row: ${r.lNote ?? ""}` : `Effective L for this regime: ${sci(r.Lfee)}`}>
+            {pct(r.feeApr)}
+            {r.lSource === "one-tick" && <span className="warnmark"> †</span>}
+          </td>
           <td>{pct(r.lvrDrag)}</td>
           <td className={cls(r.netApr)}>{pct(r.netApr)}</td>
         </>
@@ -405,7 +474,7 @@ function RegimeCard({ snap }: { snap: Snapshot }) {
           </div>
           {mo ? (
             <div className="note small">
-              Net APR in market hours differs from off-hours + weekend by <b className={cls(mo.deltaNetAprPp)}>{mo.deltaNetAprPp >= 0 ? "+" : ""}{mo.deltaNetAprPp.toFixed(1)} percentage points</b> (σ {mo.deltaSigmaPct >= 0 ? "+" : ""}{mo.deltaSigmaPct.toFixed(0)}%, volume per day {Number.isFinite(mo.deltaVolumePct) ? `${mo.deltaVolumePct >= 0 ? "+" : ""}${mo.deltaVolumePct.toFixed(0)}%` : "n/a"}). Same range, same active L and fee tier in every row; only σ and volume are taken from each regime's own data.
+              Net APR in market hours differs from off-hours + weekend by <b className={cls(mo.deltaNetAprPp)}>{mo.deltaNetAprPp >= 0 ? "+" : ""}{mo.deltaNetAprPp.toFixed(1)} percentage points</b> (σ {mo.deltaSigmaPct >= 0 ? "+" : ""}{mo.deltaSigmaPct.toFixed(0)}%, volume per day {Number.isFinite(mo.deltaVolumePct) ? `${mo.deltaVolumePct >= 0 ? "+" : ""}${mo.deltaVolumePct.toFixed(0)}%` : "n/a"}). Same range and fee tier in every row, each row with its own effective L; only σ and volume are taken from each regime's own data.
             </div>
           ) : (
             <div className="note small">Insufficient data to compare market hours with off-hours + weekend (see the rows above for the sample counts).</div>
@@ -443,7 +512,7 @@ function RegimeCard({ snap }: { snap: Snapshot }) {
         </table>
       )}
       <p className="muted small">
-        Regimes come from timestamps only; exchange holidays are not modeled and fall into the weekday regimes. Volume is quote-token volume from the pool's 5m OHLCV (currency=token) divided by the calendar time of the regime. The headline net yield elsewhere uses 24h volume; here every row uses the {ry ? num2(ry.window.days, 1) : 7}-day average, including the "All hours" row, so rows are comparable. Rates are annualized while in range during that regime.
+        Regimes come from timestamps only; exchange holidays are not modeled and fall into the weekday regimes. Volume is quote-token volume from the pool's 5m OHLCV (currency=token) divided by the calendar time of the regime. The headline net yield elsewhere uses 24h volume; here every row uses the {ry ? num2(ry.window.days, 1) : 7}-day average, including the "All hours" row, so rows are comparable. Rates are annualized while in range during that regime. Fee APR in each row uses that regime's own effective liquidity (volume-weighted harmonic mean of the on-chain liquidity profile over the ticks its candles traversed), under the assumption that today's liquidity distribution equals the one over the window; † = too few candles in that regime, so the one-tick L was used instead (less reliable). The "All hours" row can differ from the headline, which uses the 24h volume and the 24h effective L.
       </p>
     </section>
   );

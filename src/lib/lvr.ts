@@ -239,7 +239,13 @@ export type YieldInputs = {
   P: number; // current price (quote per base)
   Pa: number;
   Pb: number;
-  Lactive: number; // pool active liquidity, real units
+  Lactive: number; // pool active liquidity AT THE CURRENT TICK, real units (one-tick L). Used for fees only when Lfee is not given.
+  /**
+   * Liquidity used for the FEE side, real units. Pass the effective liquidity L_eff (volume-weighted harmonic mean of L over the ticks the volume traded through,
+   * see liquidity.ts): fee per unit liquidity = lpFee * V / L_eff. When omitted the one-tick Lactive is used. NaN = "insufficient liquidity data":
+   * every fee-dependent output is NaN, the LVR drag (which does not depend on L) is still computed.
+   */
+  Lfee?: number;
   sigma: number; // annualized
   feeRate: number; // pool fee fraction (e.g. 0.0004)
   protocolFeeRate?: number; // bps of the fee taken by protocol (0..10000)
@@ -254,27 +260,37 @@ export type YieldResult = {
   breakevenVolumeQuotePerYear: number; // volume (quote units / year) at which feeApr == lvrDrag, at the given sigma (independent of range width)
   volumeCoverage: number; // actual volume / breakeven volume (== feeApr / lvrDrag while in range)
   lvrQuotePerYearPerL: number;
+  feeQuotePerYearPerL: number; // lpFee * V / L_fee
 };
 
-/** Volume at which fee income per unit liquidity equals LVR per unit liquidity: V* = sigma^2 * L * sqrt(P) / (4 * lpFee). */
-export function breakevenVolumeQuotePerYear(i: Pick<YieldInputs, "P" | "Lactive" | "sigma" | "feeRate" | "protocolFeeRate">): number {
-  const lpFee = i.feeRate * (1 - (i.protocolFeeRate ?? 0) / 10_000);
-  return lpFee > 0 && i.Lactive > 0 ? (i.sigma * i.sigma * i.Lactive * Math.sqrt(i.P)) / (4 * lpFee) : NaN;
+const lpFeeOf = (i: Pick<YieldInputs, "feeRate" | "protocolFeeRate">) => i.feeRate * (1 - (i.protocolFeeRate ?? 0) / 10_000);
+const feeSideL = (i: Pick<YieldInputs, "Lactive" | "Lfee">) => (i.Lfee === undefined ? i.Lactive : i.Lfee);
+
+/**
+ * Volume at which fee income per unit liquidity equals LVR per unit liquidity.
+ * feePerL = lpFee * V / L_fee and lvrPerL = sigma^2 * sqrt(P) / 4 (per unit liquidity), so V* = sigma^2 * L_fee * sqrt(P) / (4 * lpFee)
+ * = V * lvrPerL / feePerL. Coverage = V / V* = feePerL / lvrPerL = fee APR / LVR drag, exactly.
+ */
+export function breakevenVolumeQuotePerYear(i: Pick<YieldInputs, "P" | "Lactive" | "Lfee" | "sigma" | "feeRate" | "protocolFeeRate">): number {
+  const lpFee = lpFeeOf(i);
+  const L = feeSideL(i);
+  return lpFee > 0 && L > 0 ? (i.sigma * i.sigma * L * Math.sqrt(i.P)) / (4 * lpFee) : NaN;
 }
 
 export function yieldModel(i: YieldInputs): YieldResult {
   const v = valuePerL(i.P, i.Pa, i.Pb);
   const inRange = i.P > i.Pa && i.P < i.Pb;
-  const lpFee = i.feeRate * (1 - (i.protocolFeeRate ?? 0) / 10_000);
-  const feePerL = (lpFee * i.volumeQuotePerYear) / i.Lactive; // quote per year per unit ell
-  const breakevenSigma = i.Lactive > 0 ? Math.sqrt((4 * feePerL) / Math.sqrt(i.P)) : NaN;
+  const lpFee = lpFeeOf(i);
+  const L = feeSideL(i);
+  const feePerL = L > 0 ? (lpFee * i.volumeQuotePerYear) / L : NaN; // quote per year per unit ell
+  const breakevenSigma = L > 0 ? Math.sqrt((4 * feePerL) / Math.sqrt(i.P)) : NaN;
   const beVol = breakevenVolumeQuotePerYear(i);
   const coverage = beVol > 0 ? i.volumeQuotePerYear / beVol : NaN;
-  if (!inRange || v <= 0 || i.Lactive <= 0) {
-    return { inRange, feeApr: 0, lvrDrag: 0, netApr: 0, breakevenSigma, breakevenVolumeQuotePerYear: beVol, volumeCoverage: coverage, lvrQuotePerYearPerL: 0 };
+  if (!inRange || v <= 0) {
+    return { inRange, feeApr: 0, lvrDrag: 0, netApr: 0, breakevenSigma, breakevenVolumeQuotePerYear: beVol, volumeCoverage: coverage, lvrQuotePerYearPerL: 0, feeQuotePerYearPerL: feePerL };
   }
   const lvrPerL = (i.sigma * i.sigma * Math.sqrt(i.P)) / 4;
-  return { inRange, feeApr: feePerL / v, lvrDrag: lvrPerL / v, netApr: (feePerL - lvrPerL) / v, breakevenSigma, breakevenVolumeQuotePerYear: beVol, volumeCoverage: coverage, lvrQuotePerYearPerL: lvrPerL };
+  return { inRange, feeApr: feePerL / v, lvrDrag: lvrPerL / v, netApr: (feePerL - lvrPerL) / v, breakevenSigma, breakevenVolumeQuotePerYear: beVol, volumeCoverage: coverage, lvrQuotePerYearPerL: lvrPerL, feeQuotePerYearPerL: feePerL };
 }
 
 // ---------- Simulated out-of-range downtime ----------

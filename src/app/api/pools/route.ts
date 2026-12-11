@@ -1,5 +1,6 @@
-import { buildSnapshot } from "@/lib/board";
-import { cached } from "@/lib/cache";
+import { buildSnapshot, getCore } from "@/lib/board";
+import { cachedVersioned } from "@/lib/cache";
+import { rpcStats } from "@/lib/orca";
 import { getPoolsMulti } from "@/lib/coingecko";
 import { TTL } from "@/lib/config";
 import { handle, json } from "@/lib/http";
@@ -23,19 +24,35 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R
 
 export async function GET() {
   try {
-    const body = await cached("board", TTL.live, async () => {
-      // one CoinGecko call for every pool's details instead of one call per pool
-      const pools = await getPoolsMulti(POOLS.map((p) => p.address));
-      const results = await mapLimit(POOLS, 4, async (cfg) => {
+    const rpcBefore = rpcStats();
+    // one CoinGecko call for every pool's details instead of one call per pool
+    const pools = await getPoolsMulti(POOLS.map((p) => p.address));
+    // Shared per-pool core (pool stats, 5m candles, on-chain state + tick arrays). The pool page reads the same core, and every derived snapshot is
+    // valid only for the core it was built from, so the board and the pool page cannot show numbers from different reads.
+    const errBucket = Math.floor(Date.now() / 15_000); // a failed pool is retried at most every 15 s
+    const cores = await mapLimit(POOLS, 4, async (cfg) => {
+      try {
+        if (!pools[cfg.address]) throw new Error("pool missing from CoinGecko multi-pool response");
+        return { cfg, core: await getCore(cfg, { pool: pools[cfg.address] }), error: null as string | null };
+      } catch (e) {
+        return { cfg, core: null, error: (e as Error).message.replace(/api-key=[^&\s"']+/gi, "api-key=***") };
+      }
+    });
+    const version = cores.map((c) => c.core?.asOf ?? `err${errBucket}`).join("|");
+    const body = await cachedVersioned("board", TTL.core, version, async () => {
+      const results = await mapLimit(cores, 4, async (c) => {
+        if (!c.core) return { ok: false as const, address: c.cfg.address, name: c.cfg.name, error: c.error };
         try {
-          if (!pools[cfg.address]) throw new Error("pool missing from CoinGecko multi-pool response");
-          const s = await buildSnapshot(cfg, { full: false }, { pool: pools[cfg.address] });
+          const s = await cachedVersioned(`snap:${c.cfg.address}:board`, TTL.core, c.core.asOf, () => buildSnapshot(c.cfg, { full: false }, { pool: pools[c.cfg.address] }));
           return { ok: true as const, snapshot: s };
         } catch (e) {
-          return { ok: false as const, address: cfg.address, name: cfg.name, error: (e as Error).message.replace(/api-key=[^&\s"']+/gi, "api-key=***") };
+          return { ok: false as const, address: c.cfg.address, name: c.cfg.name, error: (e as Error).message.replace(/api-key=[^&\s"']+/gi, "api-key=***") };
         }
       });
+      const rpcAfter = rpcStats();
+      const rpc = Object.fromEntries(Object.keys(rpcAfter).map((k) => [k, rpcAfter[k] - (rpcBefore[k] ?? 0)]).filter(([, n]) => (n as number) > 0));
       return {
+        rpcCalls: rpc, // RPC requests made by the request that built this board (empty when everything was cached)
         asOf: new Date().toISOString(),
         poolsVerifiedAt: POOLS_GENERATED_AT,
         pools: results.filter((r) => r.ok).map((r) => (r as { snapshot: unknown }).snapshot),

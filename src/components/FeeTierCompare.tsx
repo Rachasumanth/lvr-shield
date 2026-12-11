@@ -50,7 +50,7 @@ export default function FeeTierCompare({ address }: { address: string }) {
                 <th className="sepm">TVL</th>
                 <th>24h volume</th>
                 <th>Fee tier (on-chain)</th>
-                <th>Active L</th>
+                <th title="Effective L used for fees (24h volume-weighted harmonic mean over traded ticks); one-tick L now in the tooltip">Effective L</th>
                 <th className="sepx">σ robust</th>
                 <th>Fee APR</th>
                 <th>LVR drag</th>
@@ -74,7 +74,11 @@ export default function FeeTierCompare({ address }: { address: string }) {
                   <td>
                     {pct0(r.feeTierPct)} <span className="muted small">(tick {r.tickSpacing})</span>
                   </td>
-                  <td>{sci(r.activeL)}</td>
+                  <td title={`one-tick L now ${sci(r.activeL)}; ${r.lSource === "one-tick" ? `one-tick L used for fees: ${r.lNote ?? ""}` : r.lFlagged ? `unstable: one-tick L differs from effective L by ${(((r.lRatio ?? 1) - 1) * 100).toFixed(0)}%` : "effective L"}; on-chain slot ${r.slot}`}>
+                    {Number.isFinite(r.effectiveL) ? sci(r.effectiveL) : r.lSource === "one-tick" ? sci(r.activeL) : "insufficient liquidity data"}
+                    {r.lSource === "one-tick" && <span className="warnmark"> †</span>}
+                    {r.lFlagged && <span className="warnmark liqflag"> ⚠L</span>}
+                  </td>
                   <td className="sepx" title={r.sigmaSource}>
                     {pctOrInsufficient(r.sigma, 0)}
                     {r.sigmaSource.startsWith("pair") && <span className="warnmark"> †</span>}
@@ -90,7 +94,7 @@ export default function FeeTierCompare({ address }: { address: string }) {
             </tbody>
           </table>
           <p className="muted small">
-            <Measured /> columns: CoinGecko pool TVL and 24h volume; fee tier read from each Whirlpool account on-chain (CoinGecko lists no fee tier for Orca pools). <Model /> columns use each pool's own active liquidity, fee tier and 24h volume at the same default ±{data.rangePct}% range (snapped to its tick spacing), so rows are directly comparable. σ is each pool's own robust σ from its 5m candles; † marks a row that fell back to this pool's σ because its own candles had too few returns. Siblings are discovered in the top {data.scanned.poolsSeen} {data.scanned.tokenSymbol} pools CoinGecko lists ({data.scanned.pages} page{data.scanned.pages === 1 ? "" : "s"}), so very small pools may not appear. Siblings outside the curated list are read-only here. Rows with under {usd(THIN_VOLUME_USD)} of 24h volume are dimmed and marked "thin": a few dollars of volume cannot support a yield estimate.
+            <Measured /> columns: CoinGecko pool TVL and 24h volume; fee tier read from each Whirlpool account on-chain (CoinGecko lists no fee tier for Orca pools). <Model /> columns use each pool's own effective liquidity (24h volume-weighted harmonic mean of its on-chain liquidity profile over the traded ticks; today's distribution is assumed to equal the last 24h's), fee tier and 24h volume at the same default ±{data.rangePct}% range (snapped to its tick spacing), so rows are directly comparable. σ is each pool's own robust σ from its 5m candles; † marks a row that fell back to this pool's σ because its own candles had too few returns. A † next to the liquidity means that pool had too little tick or candle data for an effective L and the one-tick L was used (less reliable). ⚠L = one-tick L differs from the effective L by more than 25%. Siblings are discovered in the top {data.scanned.poolsSeen} {data.scanned.tokenSymbol} pools CoinGecko lists ({data.scanned.pages} page{data.scanned.pages === 1 ? "" : "s"}), so very small pools may not appear. Siblings outside the curated list are read-only here. Rows with under {usd(THIN_VOLUME_USD)} of 24h volume are dimmed and marked "thin": a few dollars of volume cannot support a yield estimate.
           </p>
           {data.skipped.length > 0 && <p className="muted small">Skipped: {data.skipped.map((s) => `${s.address.slice(0, 6)}… (${s.reason})`).join("; ")}</p>}
         </>

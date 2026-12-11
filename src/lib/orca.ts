@@ -65,7 +65,13 @@ export function decodeWhirlpool(address: string, data: Uint8Array, decimalsA: nu
   };
 }
 
+// RPC accounting (per process): every HTTP request to the RPC endpoint, retries included, so a cold board load can be audited.
+const gs = globalThis as unknown as { __lvrRpcStats?: Record<string, number> };
+const rpcCounts: Record<string, number> = (gs.__lvrRpcStats ??= {});
+export const rpcStats = () => ({ ...rpcCounts });
+
 async function rpc<T>(method: string, params: unknown[], attempt = 0): Promise<T> {
+  rpcCounts[method] = (rpcCounts[method] ?? 0) + 1;
   const res = await fetch(config.rpcUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -93,6 +99,15 @@ async function getAccount(address: string): Promise<{ data: Uint8Array; owner: s
   const r = await rpc<AcctInfo>("getAccountInfo", [address, { encoding: "base64", commitment: "confirmed" }]);
   if (!r.value) throw new Error(`Account not found: ${address}`);
   return { data: new Uint8Array(Buffer.from(r.value.data[0], "base64")), owner: r.value.owner, slot: r.context.slot };
+}
+
+export type RawAccount = { data: Uint8Array; owner: string } | null;
+/** One getMultipleAccounts call (max 100 addresses): all accounts are read at the same slot, so the pool and its tick arrays are mutually consistent. */
+export async function getMultipleAccounts(addresses: string[]): Promise<{ slot: number; accounts: RawAccount[] }> {
+  if (addresses.length === 0) return { slot: 0, accounts: [] };
+  if (addresses.length > 100) throw new Error("getMultipleAccounts accepts at most 100 addresses");
+  const r = await rpc<{ context: { slot: number }; value: ({ data: [string, string]; owner: string } | null)[] }>("getMultipleAccounts", [addresses, { encoding: "base64", commitment: "confirmed" }]);
+  return { slot: r.context.slot, accounts: r.value.map((v) => (v ? { data: new Uint8Array(Buffer.from(v.data[0], "base64")), owner: v.owner } : null)) };
 }
 
 // Mint decimals never change, and the curated pools were verified against the chain (scripts/verify-pools.ts), so the known mints

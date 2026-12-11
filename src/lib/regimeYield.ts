@@ -3,11 +3,15 @@
 //   sigma_R   robust (subsampled 30m) sigma on returns whose endpoints are both in R
 //   volume_R  quote-token volume summed from the 5m OHLCV candles that opened in R, divided by the calendar seconds of R in the window
 //   LVR drag  sigma_R^2 * sqrt(P) / 4 per unit liquidity / value-per-L   (locked formula)
-//   fee APR   lpFee * volume_R(per year) / L / value-per-L
+//   fee APR   lpFee * volume_R(per year) / L_eff,R / value-per-L, where L_eff,R is the volume-weighted harmonic mean of the on-chain liquidity profile
+//             L(tick) over the ticks the candles of regime R traversed (same effective-liquidity method as the headline; see liquidity.ts).
+//             The profile is today's, applied to the whole 7-day window ("today's distribution = the distribution over the window").
+//             A regime with too little data for its own L_eff falls back to the one-tick L (marked `lSource: "one-tick"`).
 // Rates are "annualized while in range during regime R"; the time share says how much of the week R covers.
 import type { Candle } from "./coingecko";
 import { MIN_RETURNS_PER_OFFSET, regimeSigma, SECONDS_PER_YEAR, yieldModel, type RegimeKey } from "./lvr";
 import { usRegime } from "./regime";
+import { leffForSubset, type LiquiditySnapshot } from "./liquidity";
 
 export const MIN_REGIME_SECONDS = 6 * 3600; // need at least 6h of calendar time in the regime
 const SLOT = 300;
@@ -29,6 +33,9 @@ export type RegimeYieldRow = {
   feeApr: number;
   lvrDrag: number;
   netApr: number;
+  Lfee: number; // liquidity used for the fee side of this row (real units)
+  lSource: "effective" | "one-tick";
+  lNote: string | null; // why the one-tick fallback was used
 };
 
 export type RegimeYieldTable = {
@@ -49,6 +56,7 @@ export function regimeYieldTable(
   candles5m: Candle[],
   window: { fromSec: number; toSec: number },
   p: { P: number; Pa: number; Pb: number; L: number; feeRate: number; protocolFeeRate: number; quoteUsd: number },
+  liq?: Pick<LiquiditySnapshot, "candlesL" | "status" | "reason">,
 ): RegimeYieldTable {
   const from = Math.floor(window.fromSec / SLOT) * SLOT;
   const to = Math.floor(window.toSec / SLOT) * SLOT;
@@ -78,10 +86,16 @@ export function regimeYieldTable(
     const base = { key, label: LABELS[key], sub, timeShare: secs / total, hours: secs / 3600, sigma: sg.sigma, returnsPerOffset: sg.returnsPerOffset, returns: sg.returns, volumeCandles: n, volumeQuote: q, volumeUsdPerDay: secs > 0 ? ((q / secs) * 86400) * p.quoteUsd : NaN };
     if (secs < MIN_REGIME_SECONDS || !Number.isFinite(sg.sigma) || !(p.quoteUsd > 0)) {
       const reason = secs < MIN_REGIME_SECONDS ? `only ${(secs / 3600).toFixed(1)}h of this regime in the window (need ${MIN_REGIME_SECONDS / 3600}h)` : !Number.isFinite(sg.sigma) ? `only ${sg.returnsPerOffset} returns per offset (need ${MIN_RETURNS_PER_OFFSET})` : "quote USD price unavailable";
-      return { ...base, status: "insufficient" as const, reason, feeApr: NaN, lvrDrag: NaN, netApr: NaN };
+      return { ...base, status: "insufficient" as const, reason, feeApr: NaN, lvrDrag: NaN, netApr: NaN, Lfee: NaN, lSource: "effective" as const, lNote: null };
     }
-    const y = yieldModel({ P: p.P, Pa: p.Pa, Pb: p.Pb, Lactive: p.L, sigma: sg.sigma, feeRate: p.feeRate, protocolFeeRate: p.protocolFeeRate, volumeQuotePerYear: volPerYear });
-    return { ...base, status: "ok" as const, reason: null, feeApr: y.feeApr, lvrDrag: y.lvrDrag, netApr: y.netApr };
+    // Effective liquidity of this regime: candles that opened in the regime's parts only.
+    const regimeOf = (t: number) => usRegime((t + SLOT / 2) * 1000);
+    const eff = liq && liq.candlesL.length ? leffForSubset(liq, (t) => t >= from && t < to && parts.includes(regimeOf(t))) : null;
+    const oneTick = !eff || !eff.ok;
+    const Lfee = oneTick ? p.L : eff.Leff;
+    const lNote = !oneTick ? null : !liq ? "no liquidity profile available" : !liq.candlesL.length ? "liquidity profile unavailable" : `only ${eff?.candles ?? 0} candles with volume in this regime (or ${((eff?.volumeShare ?? 0) * 100).toFixed(0)}% volume coverage)`;
+    const y = yieldModel({ P: p.P, Pa: p.Pa, Pb: p.Pb, Lactive: p.L, Lfee, sigma: sg.sigma, feeRate: p.feeRate, protocolFeeRate: p.protocolFeeRate, volumeQuotePerYear: volPerYear });
+    return { ...base, status: "ok" as const, reason: null, feeApr: y.feeApr, lvrDrag: y.lvrDrag, netApr: y.netApr, Lfee, lSource: oneTick ? ("one-tick" as const) : ("effective" as const), lNote };
   });
   const m = rows.find((r) => r.key === "us-market-hours")!;
   const o = rows.find((r) => r.key === "off-or-weekend")!;

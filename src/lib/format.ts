@@ -31,3 +31,13 @@ export const divergenceTip = (d: { sufficient: boolean; n: number; p95AbsBps: nu
     : d.sufficient
       ? `Mean |pool close − CoinGecko reference| over the last 24h: ${d.n} five-minute samples, p95 ${d.p95AbsBps != null && Number.isFinite(d.p95AbsBps) ? d.p95AbsBps.toFixed(1) : "n/a"} bps`
       : `n/a: only ${d.n} aligned samples in the last 24h (need at least ${d.minSamples}); the reference series or pool candles are too sparse`;
+/** Fee APR with a visible "insufficient liquidity data" state (never NaN) and the one-tick-L instability tooltip text. */
+export type LiqLike = { status: "ok" | "insufficient"; reason: string | null; Lnow: number; Leff: number; ratio: number; flagged: boolean; misstatementPct: number | null; threshold: number; slot: number; asOf: string };
+export const liqMisstatement = (l: Pick<LiqLike, "misstatementPct">) =>
+  l.misstatementPct == null || !Number.isFinite(l.misstatementPct) ? "n/a" : `${l.misstatementPct >= 0 ? "overstate" : "understate"} fee APR by ${Math.abs(l.misstatementPct).toFixed(0)}%`;
+export const liqFlagText = (l: LiqLike) =>
+  `Liquidity near the current price is concentrated at few ticks: the one-tick L now (${sci(l.Lnow)}) differs from the effective L over the ticks traded in the last 24h (${sci(l.Leff)}) by ${((l.ratio - 1) * 100).toFixed(0)}% (threshold ${(l.threshold * 100).toFixed(0)}%). One-tick L would ${liqMisstatement(l)}. The board uses the effective L.`;
+export const liqTip = (l: LiqLike) =>
+  l.status !== "ok"
+    ? `${l.reason ?? "insufficient liquidity data"}. Fee APR needs the effective liquidity over the traded ticks and is not shown without it.`
+    : `Fee APR uses effective L ${sci(l.Leff)} (24h, volume-weighted harmonic mean over traded ticks); one-tick L now ${sci(l.Lnow)} (ratio ${l.ratio.toFixed(2)}). On-chain read at slot ${l.slot}, ${l.asOf.slice(11, 19)} UTC.${l.flagged ? " " + liqFlagText(l) : ""}`;

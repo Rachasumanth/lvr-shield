@@ -338,6 +338,17 @@ describe("sibling discovery validation", () => {
         fetchWhirlpool: async (address: string) => ({ address, tickSpacing: 8, feeRate: 400 + address.length, protocolFeeRate: 1300, liquidityRaw: 10n ** 15n, sqrtPriceX64: BigInt(Math.round(Math.sqrt(0.1) * 2 ** 64)), tickCurrentIndex: 0, tokenMintA: SOL, tokenMintB: USDC, tokenVaultA: "", tokenVaultB: "", decimalsA: 9, decimalsB: 6, slot: 1 }),
       };
     });
+    // The liquidity profile needs RPC tick arrays: stub it with a profile whose L_eff is 20% above the one-tick L.
+    vi.doMock("../src/lib/liquidity", async (orig) => {
+      const real = await orig<typeof import("../src/lib/liquidity")>();
+      const orcaMock = await import("../src/lib/orca");
+      const mkLiq = async (p: { address: string }) => {
+        const wp = await orcaMock.fetchWhirlpool(p.address);
+        const Lnow = orcaMock.liquidityReal(wp.liquidityRaw, wp.decimalsA, wp.decimalsB);
+        return { address: p.address, asOf: "2026-01-01T00:00:00.000Z", slot: 1, wp, status: "ok" as const, reason: null, Lnow, Leff: Lnow * 1.2, ratio: 1.2, flagged: false, misstatementPct: 20, threshold: 0.25, window: { fromSec: 0, toSec: 1, candles: 288, candlesUsed: 288, volumeQuote: 1, volumeUsedShare: 1 }, profile: { arraysRequested: 1, arraysExisting: 1, initializedTicks: 1, coverage: { lo: 0, hi: 1 }, truncated: false, spanTicks: null, spanMinL: null, spanMaxL: null, up: null, down: null }, candlesL: [] };
+      };
+      return { ...real, loadLiquidity: mkLiq, getLiquidity: mkLiq };
+    });
     const { buildCompare } = await import("../src/lib/compare");
     const { POOLS } = await import("../src/lib/pools");
     const cfg = POOLS.find((p) => p.address === SELF)!;
@@ -354,5 +365,6 @@ describe("sibling discovery validation", () => {
     }
     vi.doUnmock("../src/lib/coingecko");
     vi.doUnmock("../src/lib/orca");
+    vi.doUnmock("../src/lib/liquidity");
   });
 });

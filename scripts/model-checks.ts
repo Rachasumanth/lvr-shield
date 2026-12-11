@@ -6,6 +6,7 @@
 //  3. Range-width invariance: fee APR / LVR drag does not depend on range width (width scales magnitude, never the sign of net yield).
 //     Break-even volume sets net yield to exactly 0.
 //  4. Robust sigma beats the naive 5m sigma on a synthetic noisy series with a known true sigma.
+//  4b. Effective liquidity: coverage == fee APR / LVR drag and the break-even volume uses L_eff (not the one-tick L); harmonic-mean arithmetic.
 //  5. Live (needs .env.local): onchain Whirlpool state vs CoinGecko; robust vs naive vs reference sigma on SOL/USDC (values are reported,
 //     a surprising market is not a failure, NaN is); downtime simulated vs replayed on the same horizon and sigma.
 import { breakevenVolumeQuotePerYear, composition, divergenceSeries, replayDowntime, sigmaSet, simulateDowntime, subsampledSigma, yieldModel, SECONDS_PER_YEAR } from "../src/lib/lvr";
@@ -14,6 +15,10 @@ import { fetchWhirlpool, priceFromSqrtX64, priceFromTick, liquidityReal } from "
 import { getPool, getPoolOhlcv, type Candle } from "../src/lib/coingecko";
 import { referenceSeries } from "../src/lib/reference";
 import { summarizeDivergence } from "../src/lib/lvr";
+import { loadLiquidity } from "../src/lib/liquidity";
+import { rpcStats } from "../src/lib/orca";
+import { POOLS } from "../src/lib/pools";
+import { spanStats, buildProfile } from "../src/lib/tickProfile";
 
 let failed = 0;
 const check = (name: string, ok: boolean, detail = "") => {
@@ -54,6 +59,16 @@ check("fee APR / LVR drag identical at every range width (±2% … ±99%)", rati
 check("sign of net yield identical at every range width", ratios.every((r) => Math.sign(r.net) === Math.sign(ratios[0].net)));
 const be = breakevenVolumeQuotePerYear(inp);
 check("net yield is 0 at the break-even volume", Math.abs(yieldModel({ ...inp, Pa: 90, Pb: 110, volumeQuotePerYear: be }).netApr) < 1e-10, `V*=${be.toExponential(4)}`);
+
+// 3b. effective liquidity on the fee side
+{
+  const b = { P: 100, Lactive: 5e6, Lfee: 8e6, sigma: 0.8, feeRate: 0.0004, protocolFeeRate: 1300, volumeQuotePerYear: 5e8 };
+  const y = yieldModel({ ...b, Pa: 90, Pb: 110 });
+  check("coverage == fee APR / LVR drag exactly with L_eff", Math.abs(y.volumeCoverage - y.feeApr / y.lvrDrag) < 1e-10, `coverage=${y.volumeCoverage.toFixed(6)}`);
+  check("break-even volume = V * lvrPerL / feePerL (uses L_eff, not the one-tick L)", Math.abs(y.breakevenVolumeQuotePerYear / (b.volumeQuotePerYear * (y.lvrQuotePerYearPerL / y.feeQuotePerYearPerL)) - 1) < 1e-10);
+  const p = buildProfile({ tickCurrent: 25, Lnow: 140n, arrays: [{ start: -880, ticks: [{ index: -100, net: 10n, gross: 10n }, { index: -50, net: 100n, gross: 100n }] }, { start: 0, ticks: [{ index: 0, net: 40n, gross: 40n }, { index: 20, net: -10n, gross: 10n }, { index: 50, net: -100n, gross: 100n }, { index: 100, net: -40n, gross: 40n }] }], coverage: { lo: -880, hi: 879 } });
+  check("harmonic mean over ticks 0..29 (20 ticks at L=150, 10 at L=140) = 6300/43", p.ok && Math.abs(spanStats(p, 0, 29).hm - 6300 / 43) < 1e-9);
+}
 
 // 4. synthetic noisy series
 {
@@ -112,6 +127,27 @@ if (process.env.SOLANA_RPC_URL && process.env.COINGECKO_API_KEY) {
   const last24 = c5.filter((c) => c.t * 1000 >= Date.now() - 24 * 3600_000);
   const d = summarizeDivergence(divergenceSeries(last24, ref1, 10 * 60_000, 300));
   check("live SOL/USDC: 24h divergence has samples and is finite", d.n >= 24 && Number.isFinite(d.meanAbsBps), `n=${d.n} mean|bps|=${d.meanAbsBps.toFixed(1)} p95=${d.p95AbsBps.toFixed(1)}`);
+
+  // Effective liquidity (tick arrays, one getMultipleAccounts per pool): self-check, stability between two reads.
+  for (const name of ["SOL / USDC", "NVDAx / USDC", "TSLAx / USDC"]) {
+    const cfg = POOLS.find((x) => x.name === name)!;
+    const c5p = await getPoolOhlcv(cfg.address, { timeframe: "minute", aggregate: 5, lookbackDays: 7 });
+    const decA = cfg.flipped ? cfg.quote.decimals : cfg.base.decimals;
+    const decB = cfg.flipped ? cfg.base.decimals : cfg.quote.decimals;
+    const prm = { address: cfg.address, tickSpacing: cfg.tickSpacing!, decA, decB, flipped: cfg.flipped, c5: c5p };
+    const before = rpcStats().getMultipleAccounts ?? 0;
+    const a = await loadLiquidity(prm);
+    const calls = (rpcStats().getMultipleAccounts ?? 0) - before;
+    check(`live ${name}: tick-array self-check passes and L_eff is finite`, a.status === "ok" && Number.isFinite(a.Leff) && a.Leff > 0, a.status === "ok" ? `L_now=${a.Lnow.toExponential(4)} L_eff=${a.Leff.toExponential(4)} ratio=${a.ratio.toFixed(3)} flagged=${a.flagged} arrays ${a.profile.arraysExisting}/${a.profile.arraysRequested} ticks=${a.profile.initializedTicks} slot=${a.slot}` : (a.reason ?? ""));
+    check(`live ${name}: exactly one getMultipleAccounts call`, calls === 1, `calls=${calls}`);
+    await new Promise((r) => setTimeout(r, 6000));
+    const b2 = await loadLiquidity(prm);
+    if (a.status === "ok" && b2.status === "ok") {
+      const dNow = Math.abs(b2.Lnow / a.Lnow - 1);
+      const dEff = Math.abs(b2.Leff / a.Leff - 1);
+      check(`live ${name}: L_eff moves less than 5% between two reads 6s apart`, dEff < 0.05, `L_now ${(dNow * 100).toFixed(2)}% -> L_eff ${(dEff * 100).toFixed(2)}%`);
+    }
+  }
 } else console.log("SKIP  live checks (no env)");
 
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nall model checks passed");

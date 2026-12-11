@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
-import { buildSnapshot, DEFAULT_HORIZON_DAYS } from "@/lib/board";
-import { cached } from "@/lib/cache";
+import { buildSnapshot, DEFAULT_HORIZON_DAYS, getCore } from "@/lib/board";
+import { cachedVersioned } from "@/lib/cache";
 import { TTL } from "@/lib/config";
 import { BadRequest, handle, json, num, poolOr404 } from "@/lib/http";
 
@@ -22,7 +22,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ address: st
       range = { lo: l, hi: h };
     }
     const key = `snap:${address}:${range ? `${range.lo.toPrecision(6)}-${range.hi.toPrecision(6)}` : "default"}:${horizonDays}`;
-    const snap = await cached(key, TTL.live, () => buildSnapshot(cfg, { range, horizonDays, full: true }));
+    // Same shared core as the board (pool stats, candles, L_now, L_eff, slot). The snapshot is only reused while that core is the current one.
+    const core = await getCore(cfg);
+    const snap = await cachedVersioned(key, TTL.core, core.asOf, () => buildSnapshot(cfg, { range, horizonDays, full: true }));
     return json(snap, { cacheSeconds: 30 });
   } catch (e) {
     return handle(e);

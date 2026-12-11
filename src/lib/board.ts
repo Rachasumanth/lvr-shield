@@ -1,5 +1,6 @@
 import { getPool, getPoolOhlcv, type CgPoolResponse, type Candle } from "./coingecko";
-import { fetchWhirlpool, priceFromSqrtX64, priceFromTick, liquidityReal, alignTick, tickFromPrice, type WhirlpoolState } from "./orca";
+import { fetchWhirlpool, priceFromSqrtX64, priceFromTick, alignTick, tickFromPrice, type WhirlpoolState } from "./orca";
+import { loadLiquidity, LEFF_ASSUMPTION, type LiquiditySnapshot } from "./liquidity";
 import { referenceSeries, referenceSnapshot } from "./reference";
 import { divergenceBps, divergenceSeries, replayDowntime, seriesSigma, sigmaByRegime, sigmaSet, simulateDowntime, summarizeDivergence, yieldModel, lvrRatePerYear, CANDLE_SEC, ROBUST_ESTIMATOR, type ReplayResult, type RegimeKey, type RegimeSigma, type SigmaSet, type YieldResult } from "./lvr";
 import { regimeYieldTable, type RegimeYieldTable } from "./regimeYield";
@@ -63,6 +64,7 @@ export type Snapshot = {
     sigmaByRegime?: Record<RegimeKey, RegimeSigma>;
     regimeYield?: RegimeYieldTable;
     range: { lo: number; hi: number; tickLower: number; tickUpper: number; pct: number };
+    liquidity: LiquiditySummary; // L_now (one tick) vs L_eff (volume-weighted over the traded ticks); fees use L_eff
     yield: YieldResult;
     lvrQuotePerDayActive: number; // sigma^2 * L * sqrt(P) / 4, per day, whole active liquidity
     lvrUsdPerDayActive: number;
@@ -81,6 +83,9 @@ export type Snapshot = {
   inspection: Inspection;
 };
 
+/** The serializable part of the shared liquidity snapshot (no per-candle series, no raw account). */
+export type LiquiditySummary = Omit<LiquiditySnapshot, "wp" | "candlesL"> & { assumption: string; poolVolume24hQuote: number };
+
 export type Divergence24h = ReturnType<typeof summarizeDivergence> & { sufficient: boolean; minSamples: number };
 
 export type Inspection = {
@@ -90,7 +95,8 @@ export type Inspection = {
   PorcaOrientation: number;
   sqrtPriceX64: string;
   Lactive_raw: string;
-  Lactive_real: number;
+  Lactive_real: number; // one-tick L at asOf (shown, never used for fees)
+  Lfee_real: number; // L_eff used for the fee side (NaN = insufficient liquidity data)
   activeTick: number;
   tickSpacing: number;
   activeTickBounds: { lower: number; upper: number; priceLower: number; priceUpper: number };
@@ -143,25 +149,53 @@ export function divergence24h(c5: Candle[], ref1d: [number, number][]): Divergen
   return sufficient ? { ...s, sufficient, minSamples: MIN_DIVERGENCE_SAMPLES } : { n: s.n, meanAbsBps: NaN, p95AbsBps: NaN, meanBps: NaN, sufficient, minSamples: MIN_DIVERGENCE_SAMPLES };
 }
 
+/**
+ * One shared snapshot per pool for TTL.core: CoinGecko pool stats, the 5m candles, and the on-chain state with the tick arrays (L_now, L_eff, slot).
+ * The board, the pool page and the planner all build from the same object, so for the same cached core their numbers are identical.
+ */
+export type Core = { asOf: string; pool: CgPoolResponse; c5: Candle[]; liq: LiquiditySnapshot };
+
+export function getCore(cfg: PoolCfg, preloaded?: { pool?: CgPoolResponse }): Promise<Core> {
+  return cached(`core:${cfg.address}`, TTL.core, async () => {
+    const [pool, c5, spacing] = await Promise.all([
+      preloaded?.pool ?? getPool(cfg.address),
+      getPoolOhlcv(cfg.address, { timeframe: "minute", aggregate: 5, lookbackDays: LOOKBACK_DAYS }),
+      cfg.tickSpacing ?? fetchWhirlpool(cfg.address).then((w) => w.tickSpacing),
+    ]);
+    const decA = cfg.flipped ? cfg.quote.decimals : cfg.base.decimals;
+    const decB = cfg.flipped ? cfg.base.decimals : cfg.quote.decimals;
+    const liq = await loadLiquidity({ address: cfg.address, tickSpacing: spacing, decA, decB, flipped: cfg.flipped, c5 });
+    return { asOf: liq.asOf, pool, c5, liq };
+  });
+}
+
+export function liquiditySummary(liq: LiquiditySnapshot, poolVolume24hQuote: number): LiquiditySummary {
+  const { wp: _wp, candlesL: _c, ...rest } = liq;
+  void _wp;
+  void _c;
+  return { ...rest, assumption: LEFF_ASSUMPTION, poolVolume24hQuote };
+}
+
 export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, preloaded?: { pool?: CgPoolResponse }): Promise<Snapshot> {
   const full = opts.full ?? true;
   const horizonDays = opts.horizonDays ?? DEFAULT_HORIZON_DAYS;
   const spec = { baseCoinId: cfg.base.cgCoinId, quoteCoinId: cfg.quote.cgCoinId, rwaId: cfg.rwaId ?? undefined };
 
-  const [pool, wp, c5, ref, ref7d, ref1d, c1h] = await Promise.all([
-    preloaded?.pool ?? getPool(cfg.address),
-    fetchWhirlpool(cfg.address),
-    getPoolOhlcv(cfg.address, { timeframe: "minute", aggregate: 5, lookbackDays: LOOKBACK_DAYS }),
+  const [core, ref, ref7d, ref1d, c1h] = await Promise.all([
+    getCore(cfg, preloaded),
     referenceSnapshot(spec),
     referenceSeries(spec, LOOKBACK_DAYS).catch(() => null), // hourly granularity at 7d
     referenceSeries(spec, 1).catch(() => null), // 5-minute granularity at 1d
     full ? getPoolOhlcv(cfg.address, { timeframe: "hour", aggregate: 1, lookbackDays: REPLAY_LOOKBACK_DAYS }) : Promise.resolve(null),
   ]);
+  const { pool, c5, liq } = core;
+  const wp = liq.wp; // read in the same RPC call (same slot) as the tick arrays behind L_eff
   const a = pool.data.attributes;
   const o = orientationFor(cfg, wp.decimalsA, wp.decimalsB);
   const pOrca = priceFromSqrtX64(wp.sqrtPriceX64, wp.decimalsA, wp.decimalsB);
   const P = o.P(pOrca);
-  const L = liquidityReal(wp.liquidityRaw, wp.decimalsA, wp.decimalsB);
+  const L = liq.Lnow; // one-tick L: display and the "whole active liquidity" LVR figure only
+  const Lfee = liq.status === "ok" ? liq.Leff : NaN; // fee side: effective liquidity (NaN = insufficient liquidity data)
   const feeRate = wp.feeRate / 1_000_000;
   const quoteUsd = Number(a.quote_token_price_usd);
   const vol24 = Number(a.volume_usd.h24);
@@ -179,7 +213,7 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
   const requested = opts.range ?? defaultRange(P);
   const snapped = snapRange(cfg, wp, requested);
   const volumeQuotePerYear = quoteUsd > 0 ? (vol24 / quoteUsd) * 365 : NaN;
-  const yin = { P, Pa: snapped.lo, Pb: snapped.hi, Lactive: L, sigma, feeRate, protocolFeeRate: wp.protocolFeeRate, volumeQuotePerYear };
+  const yin = { P, Pa: snapped.lo, Pb: snapped.hi, Lactive: L, Lfee, sigma, feeRate, protocolFeeRate: wp.protocolFeeRate, volumeQuotePerYear };
   const y = yieldModel(yin);
   const lvrQuoteYear = lvrRatePerYear(sigma, L, P);
   const pct = ((snapped.hi - snapped.lo) / 2 / P) * 100;
@@ -207,7 +241,7 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
     if (windowSec) {
       const created = Date.parse(a.pool_created_at) / 1000;
       const winStart = Math.max(Number.isFinite(created) ? created : 0, Math.floor(Date.now() / 1000) - LOOKBACK_DAYS * 86400);
-      regimeYield = regimeYieldTable(c5, { fromSec: winStart, toSec: Math.floor(Date.now() / 1000) }, { P, Pa: snapped.lo, Pb: snapped.hi, L, feeRate, protocolFeeRate: wp.protocolFeeRate, quoteUsd });
+      regimeYield = regimeYieldTable(c5, { fromSec: winStart, toSec: Math.floor(Date.now() / 1000) }, { P, Pa: snapped.lo, Pb: snapped.hi, L, feeRate, protocolFeeRate: wp.protocolFeeRate, quoteUsd }, liq);
     }
   }
   const divNow = ref.price ? divergenceBps(P, ref.price) : null;
@@ -225,6 +259,7 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
     sqrtPriceX64: wp.sqrtPriceX64.toString(),
     Lactive_raw: wp.liquidityRaw.toString(),
     Lactive_real: L,
+    Lfee_real: Lfee,
     activeTick: wp.tickCurrentIndex,
     tickSpacing: wp.tickSpacing,
     activeTickBounds: { lower: activeLower, upper: activeLower + wp.tickSpacing, priceLower: o.P(pL), priceUpper: o.P(pU) },
@@ -241,8 +276,9 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
     flipped: cfg.flipped,
     assumptions: [
       "Zero-drift GBM; σ held constant over the horizon.",
-      "Fee income per unit liquidity = LP fee × 24h volume (quote units) × 365 ÷ active L. Assumes today's volume flows through today's active L.",
-      "Active L is held constant (no liquidity migration or competing LPs entering).",
+      "Fee income per unit liquidity = LP fee × 24h volume (quote units) × 365 ÷ L_eff. L_eff is the volume-weighted harmonic mean, over the last 24h of 5-minute candles, of the on-chain liquidity profile L(tick) across the ticks each candle traversed (low to high; volume assumed spread evenly over those ticks). The account's one-tick L (L_now) is shown for reference and is never used for fees: it changes every time the price crosses an initialized tick.",
+      `${LEFF_ASSUMPTION[0].toUpperCase()}${LEFF_ASSUMPTION.slice(1)} (tick arrays are read now; positions opened, closed or moved during the day are not seen).`,
+      "L_eff is held constant over the horizon (no liquidity migration or competing LPs entering). LVR per unit of your own liquidity does not depend on pool liquidity.",
       `σ = ${ROBUST_ESTIMATOR}, computed from ${SIGMA_CANDLE} pool candles using real elapsed time. Missing candles are never filled: a return exists only between two grid points that both have a candle. The naive 5m σ is shown for transparency; pool microstructure noise biases it upward.`,
       "Net yield = Fee APR − Modeled LVR drag, on position value, while in range; out of range both are 0.",
       "Range width scales fee APR and LVR drag by the same factor (both are per unit of liquidity, divided by the same position value), so it changes the size of net yield, not its sign.",
@@ -268,7 +304,7 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
     category: cfg.category,
     base: cfg.base,
     quote: cfg.quote,
-    asOf: new Date().toISOString(),
+    asOf: core.asOf, // the shared core's read time (same for the board and the pool page while the core is cached)
     measured: {
       tvlUsd: tvl,
       volume24hUsd: vol24,
@@ -293,6 +329,7 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
       sigmaByRegime: sigReg,
       regimeYield,
       range: { lo: snapped.lo, hi: snapped.hi, tickLower: snapped.tickLower, tickUpper: snapped.tickUpper, pct: round(pct, 4) },
+      liquidity: liquiditySummary(liq, quoteUsd > 0 ? vol24 / quoteUsd : NaN),
       yield: y,
       lvrQuotePerDayActive: lvrQuoteYear / 365,
       lvrUsdPerDayActive: (lvrQuoteYear / 365) * quoteUsd,
@@ -310,7 +347,7 @@ export async function buildPlan(cfg: PoolCfg, range: RangeSpec, horizonDays: num
   const snapshot = await buildSnapshot(cfg, { range, horizonDays, full: false });
   const i = snapshot.inspection;
   const rows = stressPlan(
-    { P: i.P, Pa: snapshot.model.range.lo, Pb: snapshot.model.range.hi, Lactive: i.Lactive_real, sigma: i.sigmaAnnualized, feeRate: i.feeRate, protocolFeeRate: i.protocolFeeRatePct * 100, volumeQuotePerYear: i.volumeQuotePerYear },
+    { P: i.P, Pa: snapshot.model.range.lo, Pb: snapshot.model.range.hi, Lactive: i.Lactive_real, Lfee: i.Lfee_real, sigma: i.sigmaAnnualized, feeRate: i.feeRate, protocolFeeRate: i.protocolFeeRatePct * 100, volumeQuotePerYear: i.volumeQuotePerYear },
     horizonDays,
     scenarios,
   );

@@ -17,6 +17,9 @@ export const WHIRLPOOL_PROGRAM_ID = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc
 export const TTL = {
   live: 45_000,
   onchain: 15_000,
+  // One shared snapshot per pool (pool stats, on-chain state + tick arrays, 5m candles): the board and the pool page read it, so they cannot disagree
+  // inside this window. Board refresh is every 60s from the browser.
+  core: 60_000,
   ohlcv5m: 5 * 60_000,
   ohlcv1m: 2 * 60_000,
   ohlcv1h: 60 * 60_000, // 90d of 1h candles for the downtime replay (3 calls per pool): refreshed hourly

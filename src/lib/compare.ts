@@ -6,9 +6,10 @@
 import { getPool, getPoolOhlcv, getTokenPools, type CgTokenPool } from "./coingecko";
 import { cached } from "./cache";
 import { TTL } from "./config";
-import { defaultRange, DEFAULT_RANGE_PCT, LOOKBACK_DAYS, orientationFor, snapRange } from "./board";
+import { defaultRange, DEFAULT_RANGE_PCT, getCore, LOOKBACK_DAYS, orientationFor, snapRange } from "./board";
+import { getLiquidity, type LiquiditySnapshot } from "./liquidity";
 import { subsampledSigma, ROBUST_SAMPLE_SEC, yieldModel } from "./lvr";
-import { fetchWhirlpool, liquidityReal, priceFromSqrtX64 } from "./orca";
+import { fetchWhirlpool, priceFromSqrtX64 } from "./orca";
 import type { PoolCfg } from "./pools";
 
 export const MAX_SIBLINGS = 5;
@@ -29,7 +30,14 @@ export type CompareRow = {
   tickSpacing: number;
   tvlUsd: number;
   volume24hUsd: number;
-  activeL: number;
+  activeL: number; // one-tick L at the pool's read time (reference only)
+  effectiveL: number; // L used for fees: L_eff (volume-weighted harmonic L over the last 24h of traded ticks); NaN = insufficient liquidity data
+  lSource: "effective" | "one-tick"; // "one-tick" = a sibling with too little tick/candle data fell back to the one-tick L (marked in the table)
+  lNote: string | null;
+  lRatio: number | null; // L_eff / L_now when L_eff exists
+  lFlagged: boolean; // |L_eff / L_now - 1| > 25%
+  asOf: string;
+  slot: number;
   sigma: number; // NaN/null = insufficient data
   sigmaSource: string;
   sigmaReturnsPerOffset: number;
@@ -122,33 +130,44 @@ export async function buildCompare(cfg: PoolCfg, curatedAddresses: Set<string>):
   };
 }
 
-type Ctx = { P: number; Pa: number; Pb: number; L: number; feeRate: number; protocolFeeRate: number; volumeQuotePerYear: number };
+type Ctx = { P: number; Pa: number; Pb: number; L: number; Lfee: number; feeRate: number; protocolFeeRate: number; volumeQuotePerYear: number };
 function yieldFor(c: Ctx, sigma: number) {
-  const y = yieldModel({ ...c, Lactive: c.L, sigma });
+  const { L, ...rest } = c;
+  const y = yieldModel({ ...rest, Lactive: L, sigma });
   return { feeApr: y.feeApr, lvrDrag: y.lvrDrag, netApr: y.netApr, volumeCoverage: y.volumeCoverage, inRange: y.inRange };
 }
 
 async function rowFor(cfg: PoolCfg, address: string, cg: CgTokenPool | undefined, isSelf: boolean, curated: Set<string>) {
-  if (!cg && isSelf) {
-    const p = await getPool(address); // the curated pool may fall outside the scanned pages; it is still a CoinGecko-served pool
-    cg = { id: p.data.id, attributes: p.data.attributes, relationships: p.data.relationships };
-  }
+  // The curated pool itself uses the SAME shared core as the board and the pool page (same L_now, L_eff, volume, slot), so its row cannot disagree with them.
+  const core = isSelf ? await getCore(cfg) : null;
+  if (core) cg = { id: core.pool.data.id, attributes: core.pool.data.attributes, relationships: core.pool.data.relationships };
   if (!cg) throw new Error("not in the CoinGecko token-pools response");
-  const wp = await fetchWhirlpool(address); // also verifies the account is owned by the Whirlpool program
+  const c5 = core ? core.c5 : await getPoolOhlcv(address, { timeframe: "minute", aggregate: 5, lookbackDays: LOOKBACK_DAYS });
+  let liq: LiquiditySnapshot;
+  if (core) liq = core.liq;
+  else {
+    const w0 = await fetchWhirlpool(address); // verifies the account is owned by the Whirlpool program; gives tick spacing and decimals
+    const flipped = w0.tokenMintA === cfg.quote.mint;
+    liq = await getLiquidity({ address, tickSpacing: w0.tickSpacing, decA: w0.decimalsA, decB: w0.decimalsB, flipped, c5 });
+  }
+  const wp = liq.wp;
   const mints = new Set([wp.tokenMintA, wp.tokenMintB]);
   if (!(mints.has(cfg.base.mint) && mints.has(cfg.quote.mint))) throw new Error("on-chain Whirlpool tokens do not match the pair");
   const ecfg: PoolCfg = { ...cfg, address, name: cg.attributes.name, flipped: wp.tokenMintA === cfg.quote.mint, tickSpacing: wp.tickSpacing, feeRate: wp.feeRate };
   const o = orientationFor(ecfg, wp.decimalsA, wp.decimalsB);
   const P = o.P(priceFromSqrtX64(wp.sqrtPriceX64, wp.decimalsA, wp.decimalsB));
-  const L = liquidityReal(wp.liquidityRaw, wp.decimalsA, wp.decimalsB);
+  const L = liq.Lnow;
+  // Curated pool: no effective L means "insufficient liquidity data" (same as the board). Sibling: fall back to the one-tick L and say so.
+  const effOk = liq.status === "ok";
+  const fallback = !effOk && !isSelf;
+  const Lfee = effOk ? liq.Leff : fallback ? L : NaN;
   const a = cg.attributes;
   const quoteIsCgQuote = mintOf(cg.relationships.quote_token.data.id) === cfg.quote.mint;
   const quoteUsd = Number(quoteIsCgQuote ? a.quote_token_price_usd : a.base_token_price_usd);
   const vol24 = Number(a.volume_usd.h24);
   const snapped = snapRange(ecfg, wp, defaultRange(P));
-  const c5 = await getPoolOhlcv(address, { timeframe: "minute", aggregate: 5, lookbackDays: LOOKBACK_DAYS });
   const own = subsampledSigma(c5, { sampleSec: ROBUST_SAMPLE_SEC });
-  const ctx: Ctx = { P, Pa: snapped.lo, Pb: snapped.hi, L, feeRate: wp.feeRate / 1_000_000, protocolFeeRate: wp.protocolFeeRate, volumeQuotePerYear: quoteUsd > 0 ? (vol24 / quoteUsd) * 365 : NaN };
+  const ctx: Ctx = { P, Pa: snapped.lo, Pb: snapped.hi, L, Lfee, feeRate: wp.feeRate / 1_000_000, protocolFeeRate: wp.protocolFeeRate, volumeQuotePerYear: quoteUsd > 0 ? (vol24 / quoteUsd) * 365 : NaN };
   const ownOk = Number.isFinite(own.sigma);
   const row: CompareRow = {
     address,
@@ -160,6 +179,13 @@ async function rowFor(cfg: PoolCfg, address: string, cg: CgTokenPool | undefined
     tvlUsd: Number(a.reserve_in_usd),
     volume24hUsd: vol24,
     activeL: L,
+    effectiveL: effOk ? liq.Leff : NaN,
+    lSource: fallback ? "one-tick" : "effective",
+    lNote: effOk ? null : liq.reason,
+    lRatio: effOk ? liq.ratio : null,
+    lFlagged: effOk && liq.flagged,
+    asOf: liq.asOf,
+    slot: liq.slot,
     sigma: own.sigma,
     sigmaSource: ownOk ? `own 5m candles (${own.returnsPerOffset} returns/offset)` : "pending-pair-fallback",
     sigmaReturnsPerOffset: own.returnsPerOffset,
@@ -169,4 +195,4 @@ async function rowFor(cfg: PoolCfg, address: string, cg: CgTokenPool | undefined
   return { row, ctx };
 }
 
-export const compareCache = (cfg: PoolCfg, curated: Set<string>) => cached(`compare:${cfg.address}`, TTL.compare, () => buildCompare(cfg, curated));
+export const compareCache = (cfg: PoolCfg, curated: Set<string>) => cached(`compare:${cfg.address}`, TTL.core, () => buildCompare(cfg, curated));

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { Snapshot } from "@/lib/board";
-import { divergenceCell, divergenceTip, mult, pct, pct0, pctOrInsufficient, usd } from "@/lib/format";
+import { divergenceCell, divergenceTip, liqTip, mult, pct, pct0, pctOrInsufficient, usd } from "@/lib/format";
 
 type Board = { asOf: string; poolsVerifiedAt: string; pools: Snapshot[]; errors: { name: string; error: string }[] };
 type Filter = "all" | "spl" | "tokenized-stock";
@@ -47,6 +47,8 @@ export default function Home() {
     return Number.isFinite(v) ? v : -Infinity; // pools with no estimate sort last
   };
   const rows = (data?.pools ?? []).filter((p) => filter === "all" || p.category === filter).sort((a, b) => key(b) - key(a));
+  const slotList = rows.map((p) => p.model.liquidity.slot).filter((x) => x > 0);
+  const slots = slotList.length ? ([Math.min(...slotList), Math.max(...slotList)] as const) : null;
   const cls = (x: number) => (!Number.isFinite(x) ? "" : x >= 0 ? "pos" : "neg");
 
   return (
@@ -95,10 +97,10 @@ export default function Home() {
                 <th>Fee tier</th>
                 <th title="Mean absolute difference between the pool close and the CoinGecko Global Multi-Venue / Multi-Issuer Reference Price, last 24h">Divergence 24h (mean |bps|)</th>
                 <th className="sepx" title="Annualized, 30-minute subsampled realized variance averaged over 6 offsets of 5-minute candles">σ robust (annualized)</th>
-                <th>Fee APR</th>
+                <th title="LP fee × 24h volume ÷ effective liquidity L_eff (volume-weighted harmonic mean of the on-chain liquidity profile over the ticks traded in the last 24h), per unit of position value, while in range. ⚠L = |L_eff ÷ one-tick L − 1| > 25%.">Fee APR</th>
                 <th>LVR drag</th>
                 <th>Net yield</th>
-                <th title="Daily volume at which fee APR = LVR drag at the current σ, L and fee tier (independent of range width)">Breakeven volume / day</th>
+                <th title="Daily volume at which fee APR = LVR drag at the current σ, effective L and fee tier (independent of range width)">Breakeven volume / day</th>
                 <th title="Actual 24h volume ÷ breakeven volume. Above 1× the pool covers its LVR at the current σ.">Volume coverage</th>
                 <th>Out-of-range {data.pools[0]?.model.downtime.horizonDays}d (simulated)</th>
               </tr>
@@ -119,7 +121,10 @@ export default function Home() {
                     <td className="sepx" title={si.flagged ? `Robust σ differs from the CoinGecko reference-series σ (${pctOrInsufficient(si.reference, 0)}) by ${si.robustVsReferencePct?.toFixed(0)}%` : `Reference-series σ ${pctOrInsufficient(si.reference, 0)}; naive 5m σ ${pctOrInsufficient(si.naive5m, 0)} (noisy)`}>
                       {pctOrInsufficient(p.model.sigma, 0)} {si.flagged && <span className="warnmark">⚠</span>}
                     </td>
-                    <td>{pct(p.model.yield.feeApr)}</td>
+                    <td title={liqTip(p.model.liquidity)}>
+                      {p.model.liquidity.status === "ok" ? pct(p.model.yield.feeApr) : <span className="muted small">insufficient liquidity data</span>}
+                      {p.model.liquidity.flagged && <span className="warnmark liqflag" aria-label="one-tick liquidity unstable"> ⚠L</span>}
+                    </td>
                     <td>{pct(p.model.yield.lvrDrag)}</td>
                     <td className={cls(p.model.yield.netApr)}>{pct(p.model.yield.netApr)}</td>
                     <td>{usd(p.model.breakevenVolumeUsdPerDay)}</td>
@@ -132,7 +137,7 @@ export default function Home() {
           </table>
           </div>
           <p className="muted small">
-            As of {new Date(data.asOf).toLocaleTimeString()} · pool set verified {new Date(data.poolsVerifiedAt).toLocaleString()} · refreshes every 60s. Divergence = pool 5-minute closes vs the CoinGecko Global Multi-Venue / Multi-Issuer Reference Price (n/a = too few aligned samples). ⚠ = robust σ differs from the reference-series σ by more than 25%.
+            As of {new Date(data.asOf).toLocaleTimeString()} · pool set verified {new Date(data.poolsVerifiedAt).toLocaleString()} · refreshes every 60s.{slots && <> On-chain state (pool account + tick arrays) read at slots {slots[0]}–{slots[1]}, one shared read per pool (the pool page uses the same read for the same as-of time).</>} Divergence = pool 5-minute closes vs the CoinGecko Global Multi-Venue / Multi-Issuer Reference Price (n/a = too few aligned samples). ⚠ = robust σ differs from the reference-series σ by more than 25%. ⚠L = the one-tick liquidity in the pool account differs from the effective liquidity over the traded ticks by more than 25% (liquidity near the price is concentrated at few ticks), so a one-tick fee APR would be misleading; the table uses the effective figure. Fee APR assumes today's liquidity distribution equals the one present over the last 24h.
           </p>
           {data.errors.length > 0 && <div className="warn small">Some pools failed to load and are hidden: {data.errors.map((e) => e.name).join(", ")}</div>}
         </>
