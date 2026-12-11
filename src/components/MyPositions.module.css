@@ -1,0 +1,29 @@
+.head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.head h3 { margin: 0; }
+.sum { font-size: 13px; color: var(--muted); }
+.badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.03em; border: 1px solid; white-space: nowrap; }
+.in { color: var(--good); border-color: var(--good); background: rgba(74, 222, 128, 0.08); }
+.below, .above { color: var(--model); border-color: var(--model); background: rgba(245, 158, 11, 0.08); }
+.unknown { color: var(--muted); border-color: var(--line); }
+.wrap { overflow-x: auto; }
+.tbl { width: 100%; min-width: 980px; }
+.tbl th, .tbl td { white-space: normal; vertical-align: top; text-align: left; }
+.tbl td.num, .tbl th.num { text-align: right; }
+.tbl tr.what td { background: rgba(245, 158, 11, 0.05); border-bottom: 2px solid var(--line); font-size: 12px; }
+.tbl tr.flow td { padding: 0 10px 12px; }
+.whatRow { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; }
+.whatCell { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.pcard { min-width: 0; background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.pcard .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.pcard dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; font-size: 13px; }
+.pcard dt { color: var(--muted); }
+.pcard dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pcard .whatCell { white-space: normal; }
+.pcard .whatRow { flex-direction: column; gap: 4px; }
+.pcard .whatBox { margin-top: 8px; padding: 8px; border: 1px dashed var(--model); border-radius: 8px; font-size: 12px; }
+.whatList { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 10px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.note { margin-top: 10px; font-size: 12px; color: var(--muted); }
+.act { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.stageBtn { background: #b45309; color: #fff; border: 0; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+.stageBtn:disabled { opacity: 0.5; cursor: not-allowed; }
