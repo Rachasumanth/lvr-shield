@@ -3,6 +3,9 @@
 //   sigma_R   robust (subsampled 30m) sigma on returns whose endpoints are both in R
 //   volume_R  quote-token volume summed from the 5m OHLCV candles that opened in R, divided by the calendar seconds of R in the window
 //   LVR drag  sigma_R^2 * sqrt(P) / 4 per unit liquidity / value-per-L   (locked formula)
+//   fee rate  p.feeRate is the model's EFFECTIVE fee f_eff (see adaptiveFee.ts): the base fee for static pools, base x measured multiplier for adaptive pools.
+//             It is estimated over the trailing <= 24h, so every regime row uses the same f_eff (the adaptive fee is higher in volatile periods, so
+//             off-hours rows may be slightly overstated and market-hours rows slightly understated; the table says so).
 //   fee APR   lpFee * volume_R(per year) / L_eff,R / value-per-L, where L_eff,R is the volume-weighted harmonic mean of the on-chain liquidity profile
 //             L(tick) over the ticks the candles of regime R traversed (same effective-liquidity method as the headline; see liquidity.ts).
 //             The profile is today's, applied to the whole 7-day window ("today's distribution = the distribution over the window").
@@ -12,6 +15,7 @@ import type { Candle } from "./coingecko";
 import { MIN_RETURNS_PER_OFFSET, regimeSigma, SECONDS_PER_YEAR, yieldModel, type RegimeKey } from "./lvr";
 import { usRegime } from "./regime";
 import { leffForSubset, type LiquiditySnapshot } from "./liquidity";
+import type { FeeEffective } from "./adaptiveFee";
 
 export const MIN_REGIME_SECONDS = 6 * 3600; // need at least 6h of calendar time in the regime
 const SLOT = 300;
@@ -40,6 +44,8 @@ export type RegimeYieldRow = {
 
 export type RegimeYieldTable = {
   window: { from: string; to: string; days: number };
+  /** The fee every row uses: base fee for static pools, f_eff for adaptive pools, with its source. */
+  fee: { adaptive: boolean; baseFeeRate: number; effectiveFeeRate: number; source: FeeEffective["source"]; sourceLabel: string; lowerBound: boolean } | null;
   rows: RegimeYieldRow[];
   marketVsOff: { deltaNetAprPp: number; deltaSigmaPct: number; deltaVolumePct: number } | null; // market minus off+weekend
 };
@@ -55,7 +61,7 @@ const LABELS: Record<RegimeKey | "all", string> = {
 export function regimeYieldTable(
   candles5m: Candle[],
   window: { fromSec: number; toSec: number },
-  p: { P: number; Pa: number; Pb: number; L: number; feeRate: number; protocolFeeRate: number; quoteUsd: number },
+  p: { P: number; Pa: number; Pb: number; L: number; feeRate: number; protocolFeeRate: number; quoteUsd: number; fee?: FeeEffective },
   liq?: Pick<LiquiditySnapshot, "candlesL" | "status" | "reason">,
 ): RegimeYieldTable {
   const from = Math.floor(window.fromSec / SLOT) * SLOT;
@@ -102,6 +108,7 @@ export function regimeYieldTable(
   const both = m.status === "ok" && o.status === "ok";
   return {
     window: { from: new Date(from * 1000).toISOString(), to: new Date(to * 1000).toISOString(), days: (to - from) / 86400 },
+    fee: p.fee ? { adaptive: p.fee.adaptive, baseFeeRate: p.fee.baseFeeRate, effectiveFeeRate: p.feeRate, source: p.fee.source, sourceLabel: p.fee.sourceLabel, lowerBound: p.fee.lowerBound } : null,
     rows,
     marketVsOff: both ? { deltaNetAprPp: (m.netApr - o.netApr) * 100, deltaSigmaPct: (m.sigma / o.sigma - 1) * 100, deltaVolumePct: o.volumeUsdPerDay > 0 ? (m.volumeUsdPerDay / o.volumeUsdPerDay - 1) * 100 : NaN } : null,
   };

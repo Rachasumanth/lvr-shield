@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Snapshot } from "@/lib/board";
 import type { StressRow } from "@/lib/lvr";
-import { bps, divergenceCell, divergenceTip, liqFlagText, liqTip, mult, num2, pct, pct0, pctOrInsufficient, price, sci, usd } from "@/lib/format";
+import { bps, divergenceCell, divergenceTip, duration, feeBp, feeCheckTip, feeTip, liqFlagText, liqTip, mult, num2, pct, pct0, pctOrInsufficient, price, sci, usd } from "@/lib/format";
 import type { RegimeYieldRow } from "@/lib/regimeYield";
 import { Measured, Model } from "./Badges";
 import StagePanel from "./StagePanel";
@@ -66,7 +66,7 @@ export default function PoolView({ address }: { address: string }) {
         {snap.name} {snap.category === "tokenized-stock" && <span className="pill">tokenized stock</span>}
       </h1>
       <p className="muted small">
-        <code>{snap.address}</code> · Orca Whirlpool · as of {new Date(snap.asOf).toLocaleTimeString()} · on-chain slot {snap.model.liquidity.slot} · same snapshot as the board while it is cached (60s)
+        <code>{snap.address}</code> · Orca Whirlpool · as of {new Date(snap.asOf).toLocaleTimeString()} · on-chain slot {snap.model.liquidity.slot} · shares the board's per-pool on-chain read while that read is under 60s old (the board itself is rebuilt in the background, see its as-of time)
       </p>
       {err && <div className="err">{err}</div>}
 
@@ -80,8 +80,31 @@ export default function PoolView({ address }: { address: string }) {
             <div>{usd(m.tvlUsd)}</div>
             <div>24h volume</div>
             <div>{usd(m.volume24hUsd)}</div>
-            <div>Fee tier ({m.feeTierSource})</div>
-            <div>{pct0(m.feeTierPct)}</div>
+            <div title={m.feeTierSource}>{m.fee.adaptive ? "Base fee (Orca Whirlpool account feeRate)" : "Fee tier (Orca Whirlpool account feeRate)"}</div>
+            <div title={m.feeTierSource}>
+              {pct0(m.feeTierPct)} <span className="muted small">({feeBp(m.fee.baseFeePct / 100)})</span> {m.fee.adaptive && <span className="pill adaptive">adaptive-fee pool</span>}
+            </div>
+            <div>Pool fee type (fee_tier_index_seed vs tick spacing)</div>
+            <div>
+              {m.fee.adaptive ? `Adaptive: seed ${m.fee.feeTierIndexSeed} ≠ tick spacing ${m.fee.tickSpacing}. The account's feeRate is only the base fee; the fee charged is base + a volatility-driven adaptive part.` : `Static: seed ${m.fee.feeTierIndexSeed} = tick spacing ${m.fee.tickSpacing}. The feeRate is the fee charged.`}
+            </div>
+            {m.fee.adaptive && (
+              <>
+                <div title="From the pool's Oracle account (volatility accumulator, control factor, tick-group size), via Orca's published formula, as of the on-chain read. It is what a swap at the read time that stays in the current tick group would pay on top of the base fee.">Current adaptive fee (instantaneous)</div>
+                <div>
+                  {m.fee.current ? (
+                    <>
+                      +{feeBp(m.fee.current.adaptiveFeeRate)} on top of the base fee → {feeBp(m.fee.current.totalFeeRate)} total
+                      <div className="muted small">
+                        volatility accumulator {m.fee.current.volatilityAccumulator.toLocaleString("en-US")} at the last swap, {m.fee.current.nextAccumulator.toLocaleString("en-US")} for the next one ({m.fee.current.nextBranch === "decay" ? "decayed" : m.fee.current.nextBranch === "high-frequency" ? "no decay: swaps within the 30 s filter" : "reset"}); reference age {duration(m.fee.current.referenceAgeSec)}; at the last-swap accumulator {feeBp(m.fee.current.adaptiveFeeRateAtLastSwap)}; max {feeBp(((m.fee.current.controlFactor * (m.fee.current.maxVolatilityAccumulator * m.fee.current.tickGroupSize) ** 2) / (100_000 * 10_000 ** 2)) / 1_000_000)} adaptive
+                      </div>
+                    </>
+                  ) : (
+                    "n/a (Oracle account unavailable)"
+                  )}
+                </div>
+              </>
+            )}
             <div>
               Pool price (onchain, {q} per {b})
             </div>
@@ -120,9 +143,23 @@ export default function PoolView({ address }: { address: string }) {
             </div>
             <div>Estimated LVR drag (annualized, % of position)</div>
             <div>{pct(md.yield.lvrDrag)}</div>
-            <div title={liqTip(md.liquidity)}>Modeled fee APR (in range, effective L)</div>
+            <div title={feeTip(md.fee)}>{md.fee.adaptive ? "Effective fee used by the model (f_eff)" : "Fee used by the model"}</div>
+            <div title={feeTip(md.fee)}>
+              {feeBp(md.fee.effectiveFeeRate)}
+              {md.fee.adaptive && (
+                <span className="muted small">
+                  {" "}
+                  = {md.fee.multiplier.toFixed(2)}× base ({feeBp(md.fee.baseFeeRate)}){md.fee.clamp ? ` ⚑ clamped from ${md.fee.rawMultiplier?.toFixed(2)}×` : ""}
+                </span>
+              )}
+              <div className="muted small">
+                {md.fee.sourceLabel}
+                {md.fee.orca24h != null && md.fee.source !== "orca-24h" && ` · cross-check: Orca public 24h fees/volume ${feeBp(md.fee.orca24h)}`}
+              </div>
+            </div>
+            <div title={liqTip(md.liquidity)}>Modeled fee APR (in range, effective L{md.fee.lowerBound ? ", lower bound" : ""})</div>
             <div title={liqTip(md.liquidity)}>
-              {md.liquidity.status === "ok" ? pct(md.yield.feeApr) : "insufficient liquidity data"}
+              {md.liquidity.status === "ok" ? <>{md.fee.lowerBound ? "≥ " : ""}{pct(md.yield.feeApr)}</> : "insufficient liquidity data"}
               {md.liquidity.flagged && <span className="warnmark liqflag"> ⚠L</span>}
             </div>
             <div>Liquidity: effective L_eff (24h traded ticks) / one-tick L_now</div>
@@ -133,7 +170,8 @@ export default function PoolView({ address }: { address: string }) {
               <b>Projected net yield (Fee APR − Modeled LVR)</b>
             </div>
             <div className={cls(md.yield.netApr)}>
-              <b>{pct(md.yield.netApr)}</b>
+              <b>{md.fee.lowerBound && Number.isFinite(md.yield.netApr) ? "≥ " : ""}{pct(md.yield.netApr)}</b>
+              {md.fee.adaptive && Number.isFinite(md.yieldAtBaseFee.netApr) && <span className="muted small"> (with the base fee only: {pct(md.yieldAtBaseFee.netApr)})</span>}
             </div>
             <div>Break-even σ</div>
             <div>{pct(md.yield.breakevenSigma, 0)}</div>
@@ -146,6 +184,8 @@ export default function PoolView({ address }: { address: string }) {
               {usd(md.lvrUsdPerDayActive)} per day, if all active liquidity were one position
             </div>
           </div>
+          {md.fee.lowerBound && <div className="warn small">⚑ {md.fee.sourceLabel}. This pool charges an adaptive fee above its base fee, so the fee APR, net yield, volume coverage and break-even figures above use the base fee only and understate the pool.{md.fee.note ? ` (${md.fee.note})` : ""}</div>}
+          {md.fee.clamp && <div className="warn small">⚑ {md.fee.note}: the multiplier was clamped, so the effective fee is a bound, not a measurement.</div>}
           {!md.yield.inRange && <div className="warn small">This range does not contain the current price: modeled fees and LVR are both 0.</div>}
           {md.liquidity.status !== "ok" && <div className="warn small">{md.liquidity.reason}. The fee side needs the effective liquidity, so fee APR, net yield and break-even volume are not shown; LVR drag does not depend on pool liquidity and is still shown.</div>}
           {md.liquidity.flagged && <div className="sigma-warn small">⚠ {liqFlagText(md.liquidity)}</div>}
@@ -157,6 +197,7 @@ export default function PoolView({ address }: { address: string }) {
         </section>
       </div>
 
+      <FeeCheckCard snap={snap} />
       <DowntimeCard snap={snap} />
       {snap.category === "tokenized-stock" && <RegimeCard snap={snap} />}
 
@@ -205,10 +246,37 @@ export default function PoolView({ address }: { address: string }) {
             </div>
             <div>σ used by the model (robust)</div>
             <div>{pctOrInsufficient(ins.sigmaAnnualized, 2)}</div>
-            <div>Fee rate (LP+protocol) / protocol share</div>
+            <div>{md.fee.adaptive ? "Base fee (Whirlpool account feeRate, static component)" : "Fee rate (Whirlpool account feeRate)"} / protocol share</div>
             <div>
-              {pct(ins.feeRate, 3)} / {num2(ins.protocolFeeRatePct, 1)}%
+              {pct(ins.baseFeeRate, 4)} ({feeBp(ins.baseFeeRate)}) / {num2(ins.protocolFeeRatePct, 1)}%{md.fee.adaptive ? " · adaptive-fee pool (fee_tier_index_seed ≠ tick spacing)" : " · static-fee pool"}
             </div>
+            <div>Effective fee f_eff used by the model (LP + protocol)</div>
+            <div>
+              {pct(ins.feeRate, 4)} ({feeBp(ins.feeRate)}) = {md.fee.multiplier.toFixed(3)}× base
+            </div>
+            <div>Source of f_eff</div>
+            <div>
+              {md.fee.sourceLabel}
+              {md.fee.windowMin != null && ` (window ${duration(md.fee.windowMin * 60)})`}
+              {md.fee.rawMultiplier != null && ` · raw multiplier ${md.fee.rawMultiplier.toFixed(3)}×${md.fee.clamp ? ` clamped to [1, 6] (${md.fee.clamp})` : ""}`}
+              {md.fee.note && ` · ${md.fee.note}`}
+            </div>
+            {md.fee.orca24h != null && (
+              <>
+                <div>Cross-check: Orca public API 24h fees ÷ volume</div>
+                <div>
+                  {feeBp(md.fee.orca24h)} ({(md.fee.orca24h / md.fee.baseFeeRate).toFixed(2)}× base)
+                </div>
+              </>
+            )}
+            {m.fee.current && (
+              <>
+                <div>Oracle (adaptive-fee state)</div>
+                <div className="small">
+                  <code>{m.fee.current.oracle}</code>: control factor {m.fee.current.controlFactor}, tick group {m.fee.current.tickGroupSize}, filter {m.fee.current.filterPeriodSec}s, decay {m.fee.current.decayPeriodSec}s, max accumulator {m.fee.current.maxVolatilityAccumulator.toLocaleString("en-US")}; adaptive fee = ceil(control × (accumulator × group)² ÷ (10^5 × 10^8)) in 1e-6
+                </div>
+              </>
+            )}
             <div>24h volume in {q}, annualized (×365)</div>
             <div>{sci(ins.volumeQuotePerYear)}</div>
           </div>
@@ -364,13 +432,101 @@ function BreakevenAlgebra({ snap }: { snap: Snapshot }) {
 LVR per unit liquidity         = σ² · √P / 4                (does not depend on pool liquidity)
 net yield = 0  ⇒  lpFee · V* / L_eff = σ² · √P / 4
               ⇒  V* = σ² · L_eff · √P / (4 · lpFee) = V · (LVR per L) ÷ (fee per L)   (range width cancels: both sides are per unit liquidity)
-lpFee = feeRate · (1 − protocol share) = ${num2(ins.feeRate * 100, 4)}% · (1 − ${num2(ins.protocolFeeRatePct, 1)}%) = ${num2(ins.lpFeeRate * 100, 5)}%
+lpFee = f_eff · (1 − protocol share) = ${num2(ins.feeRate * 100, 4)}% · (1 − ${num2(ins.protocolFeeRatePct, 1)}%) = ${num2(ins.lpFeeRate * 100, 5)}%   (f_eff = ${md.fee.adaptive ? `${md.fee.multiplier.toFixed(3)} × base ${num2(ins.baseFeeRate * 100, 4)}%, ${md.fee.sourceLabel}` : "the base fee; static pool"})
 V* = ${num2(sig2, 4)} · ${sci(ins.Lfee_real)} · √${price(ins.P)} / (4 · ${num2(ins.lpFeeRate, 6)}) = ${sci(ins.breakevenVolumeQuotePerYear)} ${q}/yr
 V* per day = V* ÷ 365 × ${q} USD ${num2(ins.quoteUsd, 4)} = ${usd(md.breakevenVolumeUsdPerDay)}/day
 volume coverage = actual 24h volume ÷ V* = ${usd(snap.measured.volume24hUsd)} ÷ ${usd(md.breakevenVolumeUsdPerDay)} = ${mult(md.yield.volumeCoverage)}  (equals fee APR ÷ LVR drag exactly)
 (one-tick L_now = ${sci(ins.Lactive_real)} is NOT used here: with it V* would be ${Number.isFinite(md.liquidity.Leff) ? `${((ins.Lactive_real / md.liquidity.Leff - 1) * 100).toFixed(0)}% ${ins.Lactive_real >= md.liquidity.Leff ? "higher" : "lower"}` : "n/a"} and would change with every tick crossing)`}
       </div>
     </>
+  );
+}
+
+function FeeCheckCard({ snap }: { snap: Snapshot }) {
+  const c = snap.feeCheck;
+  const fee = snap.model.fee;
+  const q = snap.quote.symbol;
+  const w = c.window;
+  const iso = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  return (
+    <section className="card feecheck" style={{ marginTop: 16 }} data-testid="fee-check">
+      <h3>Fee check: measured on-chain vs modeled</h3>
+      <p className="muted small">
+        The Whirlpool account's <code>fee_growth_global_a/b</code> is the exact fee per unit of liquidity the pool has paid in-range LPs (net of the protocol share). Its change over a window, converted to {q}, is compared with what the model predicts for the same window: base LP fee × the window's 5-minute volume ÷ L_eff. A ratio near 1 on a static pool means the effective-liquidity reconstruction reproduces the chain; on an adaptive-fee pool the ratio is also the fee multiplier over the base fee.
+      </p>
+      {c.status === "unavailable" && (
+        <div className="warn small">
+          Not available yet: {c.reason}. Stored samples: {c.samplesStored}. The sampler reads every curated pool once a minute; the check needs at least 10 minutes of samples to compute and 6 hours to drive the effective fee.
+        </div>
+      )}
+      {c.status === "short" && w && (
+        <div className="warn small" data-testid="fee-check-short">
+          ⚑ {c.reason}. The numbers below are computed from the real samples but over too short a window to be reliable (volume and fees are lumpy), so they do not drive the model. {fee.adaptive ? `The model's fee uses the fallback: ${fee.sourceLabel}.` : "The static pool keeps its base fee."}
+        </div>
+      )}
+      {c.status === "ok" && c.reason && <div className="warn small">{c.reason}</div>}
+      {w && (
+        <>
+          <div className="cols">
+            <div className="measured card" style={{ margin: 0 }}>
+              <h4>
+                <Measured /> Realized by the chain
+              </h4>
+              <div className="kv">
+                <div>Window start → end</div>
+                <div>
+                  {iso(w.fromSec)} → {iso(w.toSec)}
+                </div>
+                <div>Window length</div>
+                <div>{duration(w.lengthSec)}</div>
+                <div>Samples in window / stored (max gap)</div>
+                <div>
+                  {w.samples} / {c.samplesStored} ({duration(w.maxGapSec)})
+                </div>
+                <div>Fee per unit L over the window ({q})</div>
+                <div>{c.realized ? sci(c.realized.quotePerL) : "n/a"}</div>
+                <div>Annualized (×365 d ÷ window)</div>
+                <div>{c.realized ? sci(c.realized.quotePerLPerYear) : "n/a"}</div>
+                <div>As fee APR of the hypothetical range (in range)</div>
+                <div>{pct(c.realizedAprInRange)}</div>
+              </div>
+            </div>
+            <div className="model card" style={{ margin: 0 }}>
+              <h4>
+                <Model /> Modeled for the same window
+              </h4>
+              <div className="kv">
+                <div>Base LP fee (base fee × (1 − protocol share))</div>
+                <div>{c.modeled ? pct(c.modeled.lpFeeBase, 4) : "n/a"}</div>
+                <div>Volume in the window ({q}, {c.modeled?.candles ?? 0} five-minute candles)</div>
+                <div>{c.modeled ? sci(c.modeled.volumeQuote) : "n/a"}</div>
+                <div>L_eff (24h effective liquidity)</div>
+                <div>{c.modeled ? sci(c.modeled.Leff) : "n/a"}</div>
+                <div>Fee per unit L over the window ({q})</div>
+                <div>{c.modeled ? sci(c.modeled.quotePerL) : "n/a"}</div>
+                <div>Annualized</div>
+                <div>{c.modeled ? sci(c.modeled.quotePerLPerYear) : "n/a"}</div>
+                <div>As fee APR of the hypothetical range (in range)</div>
+                <div>{pct(c.modeledAprInRange)}</div>
+              </div>
+            </div>
+          </div>
+          <p style={{ marginTop: 12 }} title={feeCheckTip(c)}>
+            <b>Ratio, measured ÷ modeled: </b>
+            <span className="big" style={{ fontSize: 22 }}>{c.ratio != null ? `${c.ratio.toFixed(2)}×` : "n/a"}</span>{" "}
+            <span className="muted small">
+              {c.sufficient ? `over ${duration(w.lengthSec)}` : `over ${duration(w.lengthSec)}: window too short (< ${c.minWindowMin / 60} h), informational`}
+              {fee.adaptive && c.sufficient && c.ratio != null ? ` → effective fee = ${c.ratio.toFixed(2)} × base${fee.clamp ? ` (clamped to ${fee.multiplier.toFixed(2)}×)` : ""}` : ""}
+            </span>
+          </p>
+        </>
+      )}
+      {fee.adaptive && fee.orca24h != null && (
+        <p className="muted small">
+          Independent cross-check, Orca public API 24h fees ÷ volume: {feeBp(fee.orca24h)} = {(fee.orca24h / fee.baseFeeRate).toFixed(2)}× the base fee.
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -482,6 +638,12 @@ function RegimeCard({ snap }: { snap: Snapshot }) {
               </div>
             );
           })()}
+          {ry.fee && (
+            <div className="note small">
+              Fee in every row: {feeBp(ry.fee.effectiveFeeRate)}
+              {ry.fee.adaptive ? ` = effective fee of this adaptive-fee pool (base ${feeBp(ry.fee.baseFeeRate)}; ${ry.fee.sourceLabel}${ry.fee.lowerBound ? ": lower bound" : ""})` : " (static pool, base fee)"}. The effective fee is estimated over the trailing day, so one value is applied to all regimes; adaptive fees are higher in volatile periods, so off-hours rows may be slightly overstated and market-hours rows slightly understated.
+            </div>
+          )}
           {mo ? (
             <div className="note small">
               Net APR in market hours differs from off-hours + weekend by <b className={cls(mo.deltaNetAprPp)}>{mo.deltaNetAprPp >= 0 ? "+" : ""}{mo.deltaNetAprPp.toFixed(1)} percentage points</b> (σ {mo.deltaSigmaPct >= 0 ? "+" : ""}{mo.deltaSigmaPct.toFixed(0)}%, volume per day {Number.isFinite(mo.deltaVolumePct) ? `${mo.deltaVolumePct >= 0 ? "+" : ""}${mo.deltaVolumePct.toFixed(0)}%` : "n/a"}). Same range and fee tier in every row, each row with its own effective L; only σ and volume are taken from each regime's own data.

@@ -1,8 +1,13 @@
 import { getPool, getPoolOhlcv, type CgPoolResponse, type Candle } from "./coingecko";
-import { fetchWhirlpool, priceFromSqrtX64, priceFromTick, alignTick, tickFromPrice, type WhirlpoolState } from "./orca";
+import { candlesFetchedAtSec, getCandles5m, INDEXING_LAG_SEC } from "./candles5m";
+import { fetchWhirlpool, priceFromSqrtX64, priceFromTick, alignTick, tickFromPrice, adaptiveFeeRateFromOracle, adaptiveFeeNext, FEE_RATE_HARD_LIMIT, type OracleState, type WhirlpoolState } from "./orca";
+import { fetchOrcaStats, resolveEffectiveFee, type FeeEffective } from "./adaptiveFee";
+import { computeFeeCheck, type FeeCheck } from "./feeGrowth";
+import { getSamples } from "./stateStore";
+import { recordFromWhirlpool } from "./sampler";
 import { loadLiquidity, LEFF_ASSUMPTION, type LiquiditySnapshot } from "./liquidity";
 import { referenceSeries, referenceSnapshot } from "./reference";
-import { divergenceBps, divergenceSeries, replayDowntime, seriesSigma, sigmaByRegime, sigmaSet, simulateDowntime, summarizeDivergence, yieldModel, lvrRatePerYear, CANDLE_SEC, ROBUST_ESTIMATOR, type ReplayResult, type RegimeKey, type RegimeSigma, type SigmaSet, type YieldResult } from "./lvr";
+import { divergenceBps, divergenceSeries, replayDowntime, seriesSigma, sigmaByRegime, sigmaSet, simulateDowntime, summarizeDivergence, yieldModel, lvrRatePerYear, valuePerL, CANDLE_SEC, ROBUST_ESTIMATOR, type ReplayResult, type RegimeKey, type RegimeSigma, type SigmaSet, type YieldResult } from "./lvr";
 import { regimeYieldTable, type RegimeYieldTable } from "./regimeYield";
 import { usRegime } from "./regime";
 import { cached } from "./cache";
@@ -42,8 +47,10 @@ export type Snapshot = {
   measured: {
     tvlUsd: number;
     volume24hUsd: number;
-    feeTierPct: number; // from onchain feeRate
+    feeTierPct: number; // from onchain feeRate. For an adaptive pool this is the BASE fee only (see `fee`)
     feeTierSource: string;
+    /** [MEASURED] on-chain fee structure: static vs adaptive, base fee, and for adaptive pools the Oracle's current adaptive component. */
+    fee: FeeStructure;
     onchainPrice: number; // quote per base, from sqrtPrice
     coingeckoPoolPrice: number;
     referencePrice: number | null;
@@ -65,7 +72,11 @@ export type Snapshot = {
     regimeYield?: RegimeYieldTable;
     range: { lo: number; hi: number; tickLower: number; tickUpper: number; pct: number };
     liquidity: LiquiditySummary; // L_now (one tick) vs L_eff (volume-weighted over the traded ticks); fees use L_eff
+    /** The fee rate the model uses (f_eff): the base fee for static pools; for adaptive pools the effective fee and where it came from. */
+    fee: FeeEffective;
     yield: YieldResult;
+    /** Same inputs with the BASE fee only (what the board showed before adaptive fees were modeled); equals `yield` for static pools. */
+    yieldAtBaseFee: YieldResult;
     lvrQuotePerDayActive: number; // sigma^2 * L * sqrt(P) / 4, per day, whole active liquidity
     lvrUsdPerDayActive: number;
     breakevenVolumeUsdPerDay: number; // volume at which net yield = 0 at the current sigma (range independent)
@@ -80,11 +91,41 @@ export type Snapshot = {
       simulatedAtReplaySigma: number | null;
     };
   };
+  /** Fee check: [MEASURED] on-chain fee-growth delta vs [MODEL ESTIMATE] base fee x volume / L_eff over the same trailing window. */
+  feeCheck: FeeCheckView;
   inspection: Inspection;
 };
 
+export type FeeCheckView = FeeCheck & { realizedAprInRange: number | null; modeledAprInRange: number | null };
+
+export type AdaptiveNow = {
+  oracle: string;
+  volatilityAccumulator: number; // stored on-chain, as of the most recent swap
+  maxVolatilityAccumulator: number;
+  controlFactor: number;
+  tickGroupSize: number;
+  filterPeriodSec: number;
+  decayPeriodSec: number;
+  referenceAgeSec: number | null; // seconds since the Oracle's last reference update, at the read time
+  /** Accumulator a swap at the read time would start from (after Orca's reference update: decay / reset), and which rule applied. */
+  nextAccumulator: number;
+  nextBranch: "high-frequency" | "decay" | "reset" | "reference-expired";
+  adaptiveFeeRate: number; // fraction: the adaptive component a swap at the read time would pay if it stays in the current tick group
+  totalFeeRate: number; // fraction: base + adaptive, capped at the program's hard limit
+  adaptiveFeeRateAtLastSwap: number; // fraction: the same formula on the stored accumulator (no decay applied)
+  readAt: string;
+};
+export type FeeStructure = {
+  adaptive: boolean;
+  feeTierIndexSeed: number;
+  tickSpacing: number;
+  baseFeePct: number;
+  protocolFeePct: number;
+  current: AdaptiveNow | null;
+};
+
 /** The serializable part of the shared liquidity snapshot (no per-candle series, no raw account). */
-export type LiquiditySummary = Omit<LiquiditySnapshot, "wp" | "candlesL"> & { assumption: string; poolVolume24hQuote: number };
+export type LiquiditySummary = Omit<LiquiditySnapshot, "wp" | "candlesL" | "oracle"> & { assumption: string; poolVolume24hQuote: number };
 
 export type Divergence24h = ReturnType<typeof summarizeDivergence> & { sufficient: boolean; minSamples: number };
 
@@ -95,7 +136,7 @@ export type Inspection = {
   PorcaOrientation: number;
   sqrtPriceX64: string;
   Lactive_raw: string;
-  Lactive_real: number; // one-tick L at asOf (shown, never used for fees)
+  Lactive_real: number; // one-tick L at asOf (shown; not used for the headline fee side, see assumptions)
   Lfee_real: number; // L_eff used for the fee side (NaN = insufficient liquidity data)
   activeTick: number;
   tickSpacing: number;
@@ -104,10 +145,11 @@ export type Inspection = {
   lookback: { days: number; candle: string; from: string | null; to: string | null; candles: number };
   sigmaAnnualized: number; // = sigma.robust
   sigma: SigmaSet;
-  lpFeeRate: number; // feeRate x (1 - protocol share)
+  lpFeeRate: number; // f_eff x (1 - protocol share): the LP fee the model uses
   breakevenVolumeQuotePerYear: number;
   quoteUsd: number;
-  feeRate: number;
+  feeRate: number; // f_eff (fraction): the fee rate the model uses; equals baseFeeRate for static pools
+  baseFeeRate: number; // static feeRate of the Whirlpool account (fraction)
   protocolFeeRatePct: number;
   volumeQuotePerYear: number;
   flipped: boolean;
@@ -153,28 +195,62 @@ export function divergence24h(c5: Candle[], ref1d: [number, number][]): Divergen
  * One shared snapshot per pool for TTL.core: CoinGecko pool stats, the 5m candles, and the on-chain state with the tick arrays (L_now, L_eff, slot).
  * The board, the pool page and the planner all build from the same object, so for the same cached core their numbers are identical.
  */
-export type Core = { asOf: string; pool: CgPoolResponse; c5: Candle[]; liq: LiquiditySnapshot };
+export type Core = { asOf: string; pool: CgPoolResponse; c5: Candle[]; liq: LiquiditySnapshot; fee: FeeEffective; feeCheck: FeeCheck; adaptiveNow: AdaptiveNow | null };
+
+export function adaptiveNow(oracle: OracleState | null | undefined, baseFeeRate: number, tickCurrent: number, readAtMs: number): AdaptiveNow | null {
+  if (!oracle) return null;
+  const next = adaptiveFeeNext(oracle, tickCurrent, Math.floor(readAtMs / 1000));
+  return {
+    oracle: oracle.address,
+    volatilityAccumulator: oracle.volatilityAccumulator,
+    maxVolatilityAccumulator: oracle.maxVolatilityAccumulator,
+    controlFactor: oracle.controlFactor,
+    tickGroupSize: oracle.tickGroupSize,
+    filterPeriodSec: oracle.filterPeriod,
+    decayPeriodSec: oracle.decayPeriod,
+    referenceAgeSec: oracle.lastReferenceUpdateTimestamp > 0 ? Math.max(0, Math.round(readAtMs / 1000 - oracle.lastReferenceUpdateTimestamp)) : null,
+    nextAccumulator: next.accumulator,
+    nextBranch: next.branch,
+    adaptiveFeeRate: next.rateE6 / 1_000_000,
+    totalFeeRate: Math.min(baseFeeRate * 1_000_000 + next.rateE6, FEE_RATE_HARD_LIMIT) / 1_000_000,
+    adaptiveFeeRateAtLastSwap: adaptiveFeeRateFromOracle(oracle) / 1_000_000,
+    readAt: new Date(readAtMs).toISOString(),
+  };
+}
 
 export function getCore(cfg: PoolCfg, preloaded?: { pool?: CgPoolResponse }): Promise<Core> {
   return cached(`core:${cfg.address}`, TTL.core, async () => {
     const [pool, c5, spacing] = await Promise.all([
       preloaded?.pool ?? getPool(cfg.address),
-      getPoolOhlcv(cfg.address, { timeframe: "minute", aggregate: 5, lookbackDays: LOOKBACK_DAYS }),
+      getCandles5m(cfg.address, LOOKBACK_DAYS), // incremental: one call per refresh after the first full fetch
       cfg.tickSpacing ?? fetchWhirlpool(cfg.address).then((w) => w.tickSpacing),
     ]);
     const decA = cfg.flipped ? cfg.quote.decimals : cfg.base.decimals;
     const decB = cfg.flipped ? cfg.base.decimals : cfg.quote.decimals;
     const liq = await loadLiquidity({ address: cfg.address, tickSpacing: spacing, decA, decB, flipped: cfg.flipped, c5 });
-    return { asOf: liq.asOf, pool, c5, liq };
+    // Persist this read's fee-growth counters, then compare the chain's realized fee per L with the modeled one over the trailing window.
+    const nowMs = Date.now();
+    const c5At = candlesFetchedAtSec(cfg.address, LOOKBACK_DAYS);
+    recordFromWhirlpool(cfg.address, liq.wp, nowMs);
+    const baseFee = liq.wp.feeRate / 1_000_000;
+    const lpFeeBase = baseFee * (1 - liq.wp.protocolFeeRate / 10_000);
+    const feeCheck = computeFeeCheck({ samples: getSamples(cfg.address), nowMs, c5, Leff: liq.status === "ok" ? liq.Leff : NaN, lpFeeBase, orient: { decA, decB, flipped: cfg.flipped }, completeBeforeSec: c5At == null ? null : Math.floor((c5At - INDEXING_LAG_SEC) / 300) * 300 });
+    const orca = liq.wp.adaptive ? await fetchOrcaStats(cfg.address) : null;
+    const fee = resolveEffectiveFee({ adaptive: !!liq.wp.adaptive, baseFeeRate: baseFee, check: feeCheck, orca });
+    return { asOf: liq.asOf, pool, c5, liq, fee, feeCheck, adaptiveNow: adaptiveNow(liq.oracle, baseFee, liq.wp.tickCurrentIndex, Date.parse(liq.asOf)) };
   });
 }
 
 export function liquiditySummary(liq: LiquiditySnapshot, poolVolume24hQuote: number): LiquiditySummary {
-  const { wp: _wp, candlesL: _c, ...rest } = liq;
+  const { wp: _wp, candlesL: _c, oracle: _o, ...rest } = liq;
   void _wp;
   void _c;
+  void _o;
   return { ...rest, assumption: LEFF_ASSUMPTION, poolVolume24hQuote };
 }
+
+/** Reference series with a long TTL (see TTL.refSeries*): the underlying CoinGecko charts are the biggest single credit item of a board build. */
+const refSeries = (spec: Parameters<typeof referenceSeries>[0], days: number) => cached(`refser:${days}:${spec.rwaId ?? spec.baseCoinId}/${spec.quoteCoinId}`, days >= 7 ? TTL.refSeries7d : TTL.refSeries1d, () => referenceSeries(spec, days));
 
 export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, preloaded?: { pool?: CgPoolResponse }): Promise<Snapshot> {
   const full = opts.full ?? true;
@@ -184,8 +260,8 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
   const [core, ref, ref7d, ref1d, c1h] = await Promise.all([
     getCore(cfg, preloaded),
     referenceSnapshot(spec),
-    referenceSeries(spec, LOOKBACK_DAYS).catch(() => null), // hourly granularity at 7d
-    referenceSeries(spec, 1).catch(() => null), // 5-minute granularity at 1d
+    refSeries(spec, LOOKBACK_DAYS).catch(() => null), // hourly granularity at 7d
+    refSeries(spec, 1).catch(() => null), // 5-minute granularity at 1d
     full ? getPoolOhlcv(cfg.address, { timeframe: "hour", aggregate: 1, lookbackDays: REPLAY_LOOKBACK_DAYS }) : Promise.resolve(null),
   ]);
   const { pool, c5, liq } = core;
@@ -196,7 +272,9 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
   const P = o.P(pOrca);
   const L = liq.Lnow; // one-tick L: display and the "whole active liquidity" LVR figure only
   const Lfee = liq.status === "ok" ? liq.Leff : NaN; // fee side: effective liquidity (NaN = insufficient liquidity data)
-  const feeRate = wp.feeRate / 1_000_000;
+  const baseFeeRate = wp.feeRate / 1_000_000;
+  const fee = core.fee; // static pools: the base fee. Adaptive pools: the effective fee (on-chain window, else Orca 24h, else base flagged as a lower bound)
+  const feeRate = fee.effectiveFeeRate;
   const quoteUsd = Number(a.quote_token_price_usd);
   const vol24 = Number(a.volume_usd.h24);
   const tvl = Number(a.reserve_in_usd);
@@ -215,6 +293,7 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
   const volumeQuotePerYear = quoteUsd > 0 ? (vol24 / quoteUsd) * 365 : NaN;
   const yin = { P, Pa: snapped.lo, Pb: snapped.hi, Lactive: L, Lfee, sigma, feeRate, protocolFeeRate: wp.protocolFeeRate, volumeQuotePerYear };
   const y = yieldModel(yin);
+  const yBase = fee.adaptive ? yieldModel({ ...yin, feeRate: baseFeeRate }) : y;
   const lvrQuoteYear = lvrRatePerYear(sigma, L, P);
   const pct = ((snapped.hi - snapped.lo) / 2 / P) * 100;
   // Monte Carlo and replay share the same horizon, the same range (as ratios of the entry price) and the same robust sigma.
@@ -241,7 +320,7 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
     if (windowSec) {
       const created = Date.parse(a.pool_created_at) / 1000;
       const winStart = Math.max(Number.isFinite(created) ? created : 0, Math.floor(Date.now() / 1000) - LOOKBACK_DAYS * 86400);
-      regimeYield = regimeYieldTable(c5, { fromSec: winStart, toSec: Math.floor(Date.now() / 1000) }, { P, Pa: snapped.lo, Pb: snapped.hi, L, feeRate, protocolFeeRate: wp.protocolFeeRate, quoteUsd }, liq);
+      regimeYield = regimeYieldTable(c5, { fromSec: winStart, toSec: Math.floor(Date.now() / 1000) }, { P, Pa: snapped.lo, Pb: snapped.hi, L, feeRate, protocolFeeRate: wp.protocolFeeRate, quoteUsd, fee }, liq);
     }
   }
   const divNow = ref.price ? divergenceBps(P, ref.price) : null;
@@ -250,6 +329,9 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
   const pL = priceFromTick(activeLower, wp.decimalsA, wp.decimalsB);
   const pU = priceFromTick(activeLower + wp.tickSpacing, wp.decimalsA, wp.decimalsB);
   const lpFeeRate = feeRate * (1 - wp.protocolFeeRate / 10_000);
+  const vPerL = valuePerL(P, snapped.lo, snapped.hi);
+  const check = core.feeCheck;
+  const feeCheck: FeeCheckView = { ...check, realizedAprInRange: check.realized && vPerL > 0 ? check.realized.quotePerLPerYear / vPerL : null, modeledAprInRange: check.modeled && vPerL > 0 ? check.modeled.quotePerLPerYear / vPerL : null };
 
   const inspection: Inspection = {
     formula: "LVR rate = σ² · L · √P / 4 (quote units per year) while in range; 0 LVR and 0 fees while out of range",
@@ -271,12 +353,16 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
     breakevenVolumeQuotePerYear: y.breakevenVolumeQuotePerYear,
     quoteUsd,
     feeRate,
+    baseFeeRate,
     protocolFeeRatePct: wp.protocolFeeRate / 100,
     volumeQuotePerYear,
     flipped: cfg.flipped,
     assumptions: [
       "Zero-drift GBM; σ held constant over the horizon.",
-      "Fee income per unit liquidity = LP fee × 24h volume (quote units) × 365 ÷ L_eff. L_eff is the volume-weighted harmonic mean, over the last 24h of 5-minute candles, of the on-chain liquidity profile L(tick) across the ticks each candle traversed (low to high; volume assumed spread evenly over those ticks). The account's one-tick L (L_now) is shown for reference and is never used for fees: it changes every time the price crosses an initialized tick.",
+      fee.adaptive
+        ? `Fee rate: this is an Orca ADAPTIVE-fee pool (fee_tier_index_seed ${wp.feeTierIndexSeed} ≠ tick spacing ${wp.tickSpacing}). The account's feeRate (${(baseFeeRate * 100).toFixed(4)}%) is only the BASE fee; the model uses f_eff = ${(feeRate * 100).toFixed(4)}% (${fee.multiplier.toFixed(2)}× base) from: ${fee.sourceLabel}.${fee.lowerBound ? " The effective fee is unavailable, so fee APR, net yield and coverage are lower bounds." : ""}`
+        : `Fee rate: static-fee pool (fee_tier_index_seed ${wp.feeTierIndexSeed} = tick spacing); the account's feeRate (${(baseFeeRate * 100).toFixed(4)}%) is the fee charged.`,
+      "Fee income per unit liquidity = LP fee × 24h volume (quote units) × 365 ÷ L_eff. L_eff is the volume-weighted harmonic mean, over the last 24h of 5-minute candles, of the on-chain liquidity profile L(tick) across the ticks each candle traversed (low to high; volume assumed spread evenly over those ticks). The account's one-tick L (L_now) is shown for reference and is not used for the headline fee APR: it changes every time the price crosses an initialized tick. (Regime rows and sibling pools fall back to it, marked †, when their own data is too thin.)",
       `${LEFF_ASSUMPTION[0].toUpperCase()}${LEFF_ASSUMPTION.slice(1)} (tick arrays are read now; positions opened, closed or moved during the day are not seen).`,
       "L_eff is held constant over the horizon (no liquidity migration or competing LPs entering). LVR per unit of your own liquidity does not depend on pool liquidity.",
       `σ = ${ROBUST_ESTIMATOR}, computed from ${SIGMA_CANDLE} pool candles using real elapsed time. Missing candles are never filled: a return exists only between two grid points that both have a candle. The naive 5m σ is shown for transparency; pool microstructure noise biases it upward.`,
@@ -308,8 +394,9 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
     measured: {
       tvlUsd: tvl,
       volume24hUsd: vol24,
-      feeTierPct: feeRate * 100,
-      feeTierSource: "Orca Whirlpool account feeRate (Solana RPC)",
+      feeTierPct: baseFeeRate * 100,
+      feeTierSource: fee.adaptive ? "Orca Whirlpool account feeRate = BASE fee only (adaptive-fee pool; Solana RPC)" : "Orca Whirlpool account feeRate (Solana RPC)",
+      fee: { adaptive: fee.adaptive, feeTierIndexSeed: wp.feeTierIndexSeed, tickSpacing: wp.tickSpacing, baseFeePct: baseFeeRate * 100, protocolFeePct: wp.protocolFeeRate / 100, current: core.adaptiveNow },
       onchainPrice: P,
       coingeckoPoolPrice: Number(a.base_token_price_quote_token),
       referencePrice: ref.price,
@@ -330,12 +417,15 @@ export async function buildSnapshot(cfg: PoolCfg, opts: SnapshotOpts = {}, prelo
       regimeYield,
       range: { lo: snapped.lo, hi: snapped.hi, tickLower: snapped.tickLower, tickUpper: snapped.tickUpper, pct: round(pct, 4) },
       liquidity: liquiditySummary(liq, quoteUsd > 0 ? vol24 / quoteUsd : NaN),
+      fee,
       yield: y,
+      yieldAtBaseFee: yBase,
       lvrQuotePerDayActive: lvrQuoteYear / 365,
       lvrUsdPerDayActive: (lvrQuoteYear / 365) * quoteUsd,
       breakevenVolumeUsdPerDay: (y.breakevenVolumeQuotePerYear / 365) * quoteUsd,
       downtime: { simulatedOutOfRange: sim.outOfRangeFraction, horizonDays, sigmaUsed: sigma, replay, replaySigma, simulatedAtReplaySigma: simAtReplay },
     },
+    feeCheck,
     inspection,
   };
 }

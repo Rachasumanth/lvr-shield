@@ -8,7 +8,8 @@ import type { Address } from "@solana/kit";
 import { cached } from "./cache";
 import { TTL, WHIRLPOOL_PROGRAM_ID } from "./config";
 import type { Candle } from "./coingecko";
-import { decodeWhirlpool, getMultipleAccounts, liquidityReal, tickFromPrice, type WhirlpoolState } from "./orca";
+import { decodeOracleAccount, decodeWhirlpool, getMultipleAccounts, liquidityReal, oracleAddressFor, tickFromPrice, type OracleState, type WhirlpoolState } from "./orca";
+import { gstate } from "./gstate";
 import {
   aggregateLeff,
   arrayStartIndex,
@@ -61,6 +62,7 @@ export type LiquiditySnapshot = {
   asOf: string;
   slot: number;
   wp: WhirlpoolState; // read in the same getMultipleAccounts call as the tick arrays
+  oracle: OracleState | null; // adaptive-fee Oracle account (same call, same slot); null for static pools or when it could not be decoded
   status: "ok" | "insufficient";
   reason: string | null; // why insufficient
   Lnow: number; // real units: the one-tick L from the account at asOf
@@ -95,6 +97,17 @@ export type LiquidityParams = {
   c5: Candle[]; // 5m candles (CoinGecko, quote-token volume)
   nowSec?: number;
 };
+
+const oracleCache = () => gstate("oracleAddr", () => new Map<string, string>());
+async function oracleAddress(whirlpool: string): Promise<string> {
+  const m = oracleCache();
+  let a = m.get(whirlpool);
+  if (!a) {
+    a = await oracleAddressFor(whirlpool);
+    m.set(whirlpool, a);
+  }
+  return a;
+}
 
 const toReal = (raw: number, decA: number, decB: number) => raw / 10 ** ((decA + decB) / 2);
 
@@ -134,19 +147,30 @@ export async function loadLiquidity(p: LiquidityParams): Promise<LiquiditySnapsh
     plan = planArrays(p.tickSpacing, tLo, tHi, tickOf(last.c));
   }
   const arrayAddrs = await Promise.all(plan.starts.map(async (s) => (await getTickArrayAddress(p.address as Address, s))[0] as string));
-  // ONE RPC call: the pool account first, then every tick array, all read at the same slot.
-  const res = await getMultipleAccounts([p.address, ...arrayAddrs]);
+  // ONE RPC call: the pool account first, then its Oracle PDA (absent for static-fee pools), then every tick array, all read at the same slot.
+  const oracleAddr = await oracleAddress(p.address);
+  const res = await getMultipleAccounts([p.address, oracleAddr, ...arrayAddrs]);
   const wacc = res.accounts[0];
   if (!wacc) throw new Error(`Account not found: ${p.address}`);
   if (wacc.owner !== WHIRLPOOL_PROGRAM_ID) throw new Error(`${p.address} is not owned by the Orca Whirlpool program (owner ${wacc.owner})`);
   const wp = decodeWhirlpool(p.address, wacc.data, p.decA, p.decB, res.slot);
   if (wp.tickSpacing !== p.tickSpacing) throw new Error(`tick spacing mismatch for ${p.address}: account ${wp.tickSpacing}, expected ${p.tickSpacing}`);
   const Lnow = liquidityReal(wp.liquidityRaw, p.decA, p.decB);
+  let oracle: OracleState | null = null;
+  const oacc = res.accounts[1];
+  if (wp.adaptive && oacc && oacc.owner === WHIRLPOOL_PROGRAM_ID) {
+    try {
+      oracle = decodeOracleAccount(oracleAddr, oacc.data);
+    } catch {
+      oracle = null; // the current adaptive component is simply not shown; nothing else depends on it
+    }
+  }
   const base = {
     address: p.address,
     asOf: new Date().toISOString(),
     slot: res.slot,
     wp,
+    oracle,
     Lnow,
     threshold: LEFF_FLAG_THRESHOLD,
     candlesL: [] as LiquiditySnapshot["candlesL"],
@@ -167,7 +191,7 @@ export async function loadLiquidity(p: LiquidityParams): Promise<LiquiditySnapsh
 
   let arrays: (TickArrayLite | null)[];
   try {
-    arrays = res.accounts.slice(1).map((a, i) => {
+    arrays = res.accounts.slice(2).map((a, i) => {
       if (!a) return null; // never initialized: no positions have a tick here
       if (a.owner !== WHIRLPOOL_PROGRAM_ID) throw new Error("tick array account has the wrong owner");
       const arr = decodeTickArray(a.data, p.tickSpacing, p.address);

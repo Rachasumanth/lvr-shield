@@ -10,6 +10,7 @@ import { defaultRange, DEFAULT_RANGE_PCT, getCore, LOOKBACK_DAYS, orientationFor
 import { getLiquidity, type LiquiditySnapshot } from "./liquidity";
 import { subsampledSigma, ROBUST_SAMPLE_SEC, yieldModel } from "./lvr";
 import { fetchWhirlpool, priceFromSqrtX64 } from "./orca";
+import { fetchOrcaStats, resolveEffectiveFee, type FeeEffective } from "./adaptiveFee";
 import type { PoolCfg } from "./pools";
 
 export const MAX_SIBLINGS = 5;
@@ -26,7 +27,11 @@ export type CompareRow = {
   name: string;
   isSelf: boolean;
   curated: boolean; // in data/pools.json (siblings that are not curated cannot be staged)
-  feeTierPct: number;
+  feeTierPct: number; // BASE fee (Whirlpool account feeRate); for an adaptive pool the model uses `effectiveFeePct`
+  adaptive: boolean; // fee_tier_index_seed != tick spacing
+  effectiveFeePct: number; // f_eff used for fee APR: = feeTierPct for static pools
+  feeSource: string;
+  feeLowerBound: boolean; // adaptive pool whose effective fee is unknown: fee APR is a lower bound
   tickSpacing: number;
   tvlUsd: number;
   volume24hUsd: number;
@@ -153,6 +158,10 @@ async function rowFor(cfg: PoolCfg, address: string, cg: CgTokenPool | undefined
   const wp = liq.wp;
   const mints = new Set([wp.tokenMintA, wp.tokenMintB]);
   if (!(mints.has(cfg.base.mint) && mints.has(cfg.quote.mint))) throw new Error("on-chain Whirlpool tokens do not match the pair");
+  // Effective fee: the curated pool shares the board's (on-chain window, else Orca 24h, else base); a sibling has no stored fee-growth history, so
+  // it uses the Orca 24h fees/volume, else the base fee flagged as a lower bound.
+  const baseFee = wp.feeRate / 1_000_000;
+  const fee: FeeEffective = core ? core.fee : resolveEffectiveFee({ adaptive: !!wp.adaptive, baseFeeRate: baseFee, check: null, orca: wp.adaptive ? await fetchOrcaStats(address) : null });
   const ecfg: PoolCfg = { ...cfg, address, name: cg.attributes.name, flipped: wp.tokenMintA === cfg.quote.mint, tickSpacing: wp.tickSpacing, feeRate: wp.feeRate };
   const o = orientationFor(ecfg, wp.decimalsA, wp.decimalsB);
   const P = o.P(priceFromSqrtX64(wp.sqrtPriceX64, wp.decimalsA, wp.decimalsB));
@@ -167,14 +176,18 @@ async function rowFor(cfg: PoolCfg, address: string, cg: CgTokenPool | undefined
   const vol24 = Number(a.volume_usd.h24);
   const snapped = snapRange(ecfg, wp, defaultRange(P));
   const own = subsampledSigma(c5, { sampleSec: ROBUST_SAMPLE_SEC });
-  const ctx: Ctx = { P, Pa: snapped.lo, Pb: snapped.hi, L, Lfee, feeRate: wp.feeRate / 1_000_000, protocolFeeRate: wp.protocolFeeRate, volumeQuotePerYear: quoteUsd > 0 ? (vol24 / quoteUsd) * 365 : NaN };
+  const ctx: Ctx = { P, Pa: snapped.lo, Pb: snapped.hi, L, Lfee, feeRate: fee.effectiveFeeRate, protocolFeeRate: wp.protocolFeeRate, volumeQuotePerYear: quoteUsd > 0 ? (vol24 / quoteUsd) * 365 : NaN };
   const ownOk = Number.isFinite(own.sigma);
   const row: CompareRow = {
     address,
     name: a.name,
     isSelf,
     curated: curated.has(address),
-    feeTierPct: (wp.feeRate / 1_000_000) * 100,
+    feeTierPct: baseFee * 100,
+    adaptive: fee.adaptive,
+    effectiveFeePct: fee.effectiveFeeRate * 100,
+    feeSource: fee.sourceLabel,
+    feeLowerBound: fee.lowerBound,
     tickSpacing: wp.tickSpacing,
     tvlUsd: Number(a.reserve_in_usd),
     volume24hUsd: vol24,

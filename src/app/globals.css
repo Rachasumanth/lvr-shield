@@ -43,6 +43,9 @@ pre { background:#0a0e15; border:1px solid var(--line); border-radius:8px; paddi
 code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; }
 .warn { border:1px solid var(--model); background:rgba(245,158,11,.07); padding:8px 12px; border-radius:8px; margin:10px 0; }
 .err { border:1px solid var(--bad); background:rgba(248,113,113,.08); padding:8px 12px; border-radius:8px; margin:10px 0; }
+.pill.adaptive { color:var(--model); border-color:var(--model); }
+.feecheck .cols { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+@media (max-width:760px) { .feecheck .cols { grid-template-columns:1fr; } }
 .pill { font-size:11px; padding:1px 7px; border-radius:6px; background:var(--panel2); border:1px solid var(--line); color:var(--muted); }
 .small { font-size:12px; }
 

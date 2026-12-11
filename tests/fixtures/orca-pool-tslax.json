@@ -1,0 +1,22 @@
+{
+ "data": {
+  "address": "9p7abUFv31ycgu9kckvnoqMMvBy67dqTDM2m6HP9xokN",
+  "tickSpacing": 2,
+  "feeRate": 200,
+  "adaptiveFeeEnabled": true,
+  "stats": {
+   "24h": {
+    "volume": "635449.417065665000",
+    "fees": "189.86977259376769989617"
+   },
+   "7d": {
+    "volume": "2868915.38979460",
+    "fees": "1411.74173746444554274413"
+   },
+   "30d": {
+    "volume": "13411109.54052630",
+    "fees": "4638.392044060430451859492000"
+   }
+  }
+ }
+}

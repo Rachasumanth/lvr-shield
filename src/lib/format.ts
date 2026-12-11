@@ -41,3 +41,36 @@ export const liqTip = (l: LiqLike) =>
   l.status !== "ok"
     ? `${l.reason ?? "insufficient liquidity data"}. Fee APR needs the effective liquidity over the traded ticks and is not shown without it.`
     : `Fee APR uses effective L ${sci(l.Leff)} (24h, volume-weighted harmonic mean over traded ticks); one-tick L now ${sci(l.Lnow)} (ratio ${l.ratio.toFixed(2)}). On-chain read at slot ${l.slot}, ${l.asOf.slice(11, 19)} UTC.${l.flagged ? " " + liqFlagText(l) : ""}`;
+
+// ---------- Fees: base vs effective (adaptive-fee pools) and the on-chain fee check ----------
+/** A fee given as a fraction (0.0002), shown in basis points. */
+export const feeBp = (f: number | null | undefined, d = 2) => (f == null || !Number.isFinite(f) ? "n/a" : `${(f * 1e4).toFixed(d)} bp`);
+export type FeeLike = { adaptive: boolean; baseFeeRate: number; effectiveFeeRate: number; multiplier: number; rawMultiplier: number | null; source: string; sourceLabel: string; lowerBound: boolean; clamp: "low" | "high" | null; windowMin: number | null; orca24h: number | null; note: string | null };
+export type FeeCheckLike = {
+  status: "ok" | "short" | "unavailable";
+  reason: string | null;
+  sufficient: boolean;
+  minWindowMin: number;
+  window: { fromSec: number; toSec: number; lengthSec: number; samples: number; maxGapSec: number } | null;
+  samplesStored: number;
+  realized: { quotePerL: number; quotePerLPerYear: number } | null;
+  modeled: { quotePerL: number; quotePerLPerYear: number; volumeQuote: number } | null;
+  ratio: number | null;
+};
+export const duration = (sec: number | null | undefined) => {
+  if (sec == null || !Number.isFinite(sec)) return "n/a";
+  if (sec < 90) return `${Math.round(sec)} s`;
+  if (sec < 5400) return `${Math.round(sec / 60)} min`;
+  return `${(sec / 3600).toFixed(1)} h`;
+};
+/** Tooltip for the fee a pool's yield is computed with. */
+export const feeTip = (f: FeeLike) =>
+  !f.adaptive
+    ? `Static-fee pool: fee ${feeBp(f.baseFeeRate)} (Orca Whirlpool account feeRate).`
+    : `Adaptive-fee pool. Base fee ${feeBp(f.baseFeeRate)} (account feeRate). The model uses the effective fee ${feeBp(f.effectiveFeeRate)} = ${f.multiplier.toFixed(2)}× base. Source: ${f.sourceLabel}.${f.lowerBound ? " Fee APR is a lower bound." : ""}${f.clamp ? ` Clamped (${f.note ?? ""}).` : ""}${f.orca24h != null ? ` Cross-check, Orca public 24h fees/volume: ${feeBp(f.orca24h)}.` : ""}`;
+/** Short cell text for the board's fee-check column: the measured ÷ modeled fee per unit liquidity. */
+export const feeRatioCell = (c: FeeCheckLike) => (c.ratio != null && Number.isFinite(c.ratio) ? `${c.ratio.toFixed(2)}×` : "n/a");
+export const feeCheckTip = (c: FeeCheckLike) => {
+  if (!c.window || c.ratio == null) return c.reason ? `Fee check unavailable: ${c.reason}. Samples stored: ${c.samplesStored}.` : "Fee check unavailable.";
+  return `On-chain fee growth (MEASURED) ÷ base fee × volume ÷ L_eff (MODEL) over ${duration(c.window.lengthSec)} (${c.window.samples} samples): ${c.ratio.toFixed(2)}×.${c.sufficient ? "" : ` ${c.reason ?? "Window shorter than the minimum"}: shown for information, not used for the fee.`} ≈1 on a static pool means L_eff reproduces the chain; above 1 on an adaptive pool means a higher effective fee.`;
+};

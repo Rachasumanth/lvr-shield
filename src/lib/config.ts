@@ -26,5 +26,9 @@ export const TTL = {
   divergence: 5 * 60_000,
   compare: 5 * 60_000,
   reference: 5 * 60_000,
+  // The reference SERIES (market_chart, 2 calls per coin) only feeds the sigma cross-check (7d, hourly points) and the 24h divergence (1d, 5-minute points):
+  // they move slowly, and re-fetching them every board cycle was ~30 of ~81 credits per cold board. Spot reference prices keep TTL.reference.
+  refSeries7d: 120 * 60_000,
+  refSeries1d: 30 * 60_000,
   static: 60 * 60_000,
 };
