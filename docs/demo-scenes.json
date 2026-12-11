@@ -65,6 +65,9 @@
    "narration": "Open any pool for the audit trail. The Formula and Inputs drawer shows the price, tick bounds, active liquidity and the volatility estimator. Raw five minute returns are noisy, so we use a thirty minute subsampled estimate, and cross-check it against the CoinGecko reference series. A warning appears if the two differ by more than twenty five percent.",
    "actions": [
     {
+     "click": "a:has-text('SOL / USDC')"
+    },
+    {
      "waitFor": "summary:has-text('Formula')"
     },
     {
@@ -74,38 +77,31 @@
      "click": "summary:has-text('Formula')"
     },
     {
-     "wait": 1500
+     "wait": 1200
     },
     {
-     "scroll": 500
+     "scrollTo": "text=Naive 5m"
     },
     {
-     "wait": 1800
-    },
-    {
-     "scroll": 500
-    },
-    {
-     "wait": 1500
+     "wait": 4500
     }
    ],
-   "minSeconds": 6,
-   "goto": "https://lvr-shield.100-49-174-38.sslip.io/pool/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE"
+   "minSeconds": 6
   },
   {
    "narration": "Active liquidity at one tick jumps between reads, which makes fee estimates unstable. So the fee side uses an effective liquidity rebuilt from the on-chain tick arrays. The page flags any pool where the two numbers differ by more than twenty five percent.",
    "actions": [
     {
-     "scroll": 600
+     "scrollTo": "text=Effective liquidity (fee side)"
     },
     {
-     "wait": 2500
+     "wait": 4000
     },
     {
-     "scroll": 600
+     "scroll": 300
     },
     {
-     "wait": 1500
+     "wait": 3500
     }
    ],
    "minSeconds": 6
@@ -114,43 +110,74 @@
    "narration": "Tokenized stocks behave differently when US markets are open. This table splits net yield between market hours and off hours plus weekend, using only timestamps and the CoinGecko multi venue reference price. It is not an exchange equity feed. Where the choice of volume window flips the sign, the page says so instead of picking one.",
    "actions": [
     {
+     "click": "a.brand"
+    },
+    {
+     "waitFor": "table tbody tr"
+    },
+    {
+     "click": "button:has-text('Tokenized stocks')"
+    },
+    {
+     "click": "a:has-text('NVDAx / USDC')"
+    },
+    {
      "waitFor": "text=Net yield by regime"
     },
     {
      "scrollTo": "text=Net yield by regime"
     },
     {
+     "wait": 4500
+    },
+    {
+     "scroll": 300
+    },
+    {
      "wait": 3500
-    },
-    {
-     "scroll": 350
-    },
-    {
-     "wait": 2500
     }
    ],
-   "minSeconds": 6,
-   "goto": "https://lvr-shield.100-49-174-38.sslip.io/pool/6R4r93V5fcMzc13CL2enEepDSYcr4Qx3ptZBDwudTXCo"
+   "minSeconds": 6
   },
   {
    "narration": "The same pair is a different bet in a different fee tier. This table compares the other Orca pools for the pair, and marks thin pools as unreliable rather than ranking them.",
    "actions": [
     {
-     "waitFor": "text=Same pair, other pools"
+     "click": "a.brand"
+    },
+    {
+     "waitFor": "table tbody tr"
+    },
+    {
+     "click": "button:has-text('SPL pairs')"
+    },
+    {
+     "click": "a:has-text('JUP / SOL')"
+    },
+    {
+     "waitFor": "th:has-text('Fee tier (on-chain)')"
     },
     {
      "scrollTo": "text=Same pair, other pools"
     },
     {
-     "wait": 4500
+     "wait": 5000
     }
    ],
-   "minSeconds": 6,
-   "goto": "https://lvr-shield.100-49-174-38.sslip.io/pool/C1MgLojNLWBKADvu9BHdtgzz1oZX4dZ5zGdGcgvvW8Wz"
+   "minSeconds": 6
   },
   {
    "narration": "When you want to act, we build the real Orca open position transaction from your range. This simulation runs server side on mainnet, as a funded public wallet, read only. It succeeds, and shows the decoded instructions and the Orca program logs. With your own wallet, signing happens only in your wallet, only when you click, and only when your balances cover it.",
    "actions": [
+    {
+     "click": "a.brand"
+    },
+    {
+     "waitFor": "table tbody tr"
+    },
+    {
+     "click": "a:has-text('SOL / USDC')"
+    },
     {
      "waitFor": "[data-testid=stage-panel]"
     },
@@ -182,8 +209,7 @@
      "wait": 2500
     }
    ],
-   "minSeconds": 6,
-   "goto": "https://lvr-shield.100-49-174-38.sslip.io/pool/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE"
+   "minSeconds": 6
   },
   {
    "narration": "Phantom, Solflare and other Wallet Standard wallets connect here. Nothing is ever sent automatically, and we never hold keys.",
@@ -199,6 +225,12 @@
     },
     {
      "wait": 3000
+    },
+    {
+     "press": "Escape"
+    },
+    {
+     "wait": 600
     }
    ],
    "minSeconds": 6
@@ -207,14 +239,16 @@
    "narration": "LVR Shield. The numbers are sourced, the model is transparent, and the risk is visible. Powered by CoinGecko.",
    "actions": [
     {
+     "click": "a.brand"
+    },
+    {
      "waitFor": "table tbody tr"
     },
     {
      "wait": 2500
     }
    ],
-   "minSeconds": 6,
-   "goto": "https://lvr-shield.100-49-174-38.sslip.io/"
+   "minSeconds": 6
   }
  ]
 }
